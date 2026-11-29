@@ -1073,6 +1073,12 @@ deny root is probed as srt receives it.
   four levels deep, ignoring symlinks; sorting makes the choice stable. A
   directory without files is probed with `ls`, which needs read permission
   on the directory itself.
+- **`allowRead` carve-outs.** srt's `allowRead` wins over an equally or less
+  specific `denyRead`. The walk therefore skips the `allowRead` paths below
+  the denied directory (with `read.default: deny`, the launch directory
+  below `~`), and a `denyRead` path that is itself an `allowRead` entry is
+  skipped. A `denyRead` path inside an `allowRead` region is still probed: it
+  stays denied. Glob `allowRead` entries are not matched.
 - **Realpath twin.** On macOS, srt keeps a `denyRead` path unresolved in the
   Seatbelt profile when its symlink target lies outside the original tree,
   while Seatbelt matches the real vnode path. `denyRead: ["~/.aws"]` then

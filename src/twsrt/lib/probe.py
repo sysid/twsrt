@@ -141,6 +141,13 @@ def derive_probes(
     set there to have something to remove or mask (FR-160, FR-162).
     """
     read_deny = _list(srt, "filesystem", "denyRead")
+    # ponytail: glob allowRead entries are not matched; a witness under one
+    # reads as a FAIL. Upgrade: match them with srt's glob semantics.
+    reopened = [
+        _expand(pattern, cwd, home)
+        for pattern in _list(srt, "filesystem", "allowRead")
+        if not _is_glob(pattern)
+    ]
     write_deny = _list(srt, "filesystem", "denyWrite")
     write_allow = _list(srt, "filesystem", "allowWrite")
     net_allow = _list(srt, "network", "allowedDomains")
@@ -159,7 +166,7 @@ def derive_probes(
     )
     probes: list[Probe] = []
     for pattern in read_deny:
-        probes.extend(_read_deny(pattern, cwd, home))
+        probes.extend(_read_deny(pattern, cwd, home, reopened))
     writable = _writable_dirs(write_allow, cwd, home)
     probes.extend(
         _write_deny(pattern, cwd, home, scratch, writable, scratch_in)
@@ -210,7 +217,11 @@ def _credential(entry: dict[str, Any], environ: Mapping[str, str]) -> Probe:
     return Probe(kind, name, f'test -n "${{{name}+set}}"', expect)
 
 
-def _read_deny(pattern: str, cwd: Path, home: Path) -> list[Probe]:
+def _read_deny(
+    pattern: str, cwd: Path, home: Path, reopened: list[Path]
+) -> list[Probe]:
+    """srt's allowRead wins over an equally or less specific denyRead and
+    loses to a more specific one: only paths below the deny are carved out."""
     if _is_glob(pattern):
         return [
             _skip("read-deny", pattern, Expect.DENY, "glob pattern: no concrete probe")
@@ -218,8 +229,13 @@ def _read_deny(pattern: str, cwd: Path, home: Path) -> list[Probe]:
     path = _expand(pattern, cwd, home)
     if not path.exists():
         return [_skip("read-deny", pattern, Expect.DENY, "path not present on host")]
+    if path in reopened:
+        return [
+            _skip("read-deny", pattern, Expect.DENY, f"allowRead reopens all of {path}")
+        ]
 
-    subject = path if path.is_file() else _first_file(path)
+    carved_out = {r for r in reopened if path in r.parents}
+    subject = path if path.is_file() else _first_file(path, carved_out)
     if subject == path:
         log.debug("read-deny %s: %s is a file, probing it", pattern, path)
     elif subject is None:
@@ -251,13 +267,16 @@ def _read_command(directory_or_file: Path, subject: Path | None) -> str:
     return f"head -c 1 -- {shlex.quote(str(subject))}"
 
 
-def _first_file(directory: Path) -> Path | None:
-    """First regular file below *directory*, deterministic, bounded depth."""
+def _first_file(directory: Path, excluded: set[Path]) -> Path | None:
+    """First regular file below *directory* and outside *excluded*,
+    deterministic, bounded depth."""
     base_depth = len(directory.parts)
     for root, dirs, files in os.walk(directory):
-        dirs.sort()
+        dirs[:] = sorted(d for d in dirs if Path(root) / d not in excluded)
         for name in sorted(files):
             candidate = Path(root) / name
+            if candidate in excluded:
+                continue
             if candidate.is_file() and not candidate.is_symlink():
                 return candidate
         if len(Path(root).parts) - base_depth >= _WALK_DEPTH:
