@@ -174,3 +174,30 @@ def bridge_policy(compiled: Any) -> Any:
             )
         )
     return compile_policy(compiled.profile_name, fragments).policy
+
+
+# Generators already reading the policy model (plan S08-S11); the rest still
+# take 4.x rules. ponytail: transitional, removed with the bridge in S14/S17.
+POLICY_TARGETS = frozenset({"claude"})
+
+
+def apply_bridge(config: Any, compiled: Any) -> None:
+    """Attach the policy, the 4.x-reproducing features and the srt rendering."""
+    from dataclasses import replace
+
+    from twsrt.lib.srt import translate as translate_srt
+
+    config.policy = bridge_policy(compiled)
+    config.credential_features = bridge_features(config.policy.credentials)
+    srt = compiled.documents["srt"]
+    compiled.documents["srt"] = replace(
+        srt,
+        document=translate_srt(
+            config.policy, config.credential_features["srt"]
+        ).document,
+    )
+
+
+def generator_input(name: str, compiled: Any, config: Any) -> Any:
+    """What generator *name* translates: the policy or the 4.x rules."""
+    return config.policy if name in POLICY_TARGETS else compiled.rules

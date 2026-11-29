@@ -20,6 +20,7 @@ from typing import Any
 
 from twsrt.lib.agent import GENERATORS
 from twsrt.lib.jsonc import load as load_jsonc, split_comments
+from twsrt.lib.legacy.convert import apply_bridge, generator_input
 from twsrt.lib.models import AppConfig, ResolvedProfile
 from twsrt.lib.profiles import resolve_profile
 from twsrt.lib.sources import compile_sources
@@ -185,7 +186,11 @@ def _compile_profiles(
             if config.agent_target(agent) is None:
                 continue
             try:
-                generator.generate(compiled.rules, agent_config)
+                if agent_config.policy is None:
+                    apply_bridge(agent_config, compiled)
+                generator.generate(
+                    generator_input(agent, compiled, agent_config), agent_config
+                )
             except (OSError, ValueError) as exc:
                 findings.append(
                     Finding(

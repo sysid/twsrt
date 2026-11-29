@@ -149,6 +149,7 @@ def test_claude_output_covers_every_denied_path_via_rules(tmp_path: Path) -> Non
     plus managed-empty deny lists.
     """
     from twsrt.lib.claude import ClaudeGenerator
+    from twsrt.lib.legacy.convert import bridge_policy
     from twsrt.lib.models import AppConfig
 
     config = load_config(
@@ -167,13 +168,9 @@ def test_claude_output_covers_every_denied_path_via_rules(tmp_path: Path) -> Non
         )
     )
     compiled = compile_sources(config, resolve_profile(config))
-    srt = compiled.srt_result
-    app = AppConfig(
-        network_config=srt.network_config,
-        filesystem_config=srt.filesystem_config,
-        sandbox_config=srt.sandbox_config,
+    output = json.loads(
+        ClaudeGenerator().generate(bridge_policy(compiled), AppConfig())
     )
-    output = json.loads(ClaudeGenerator().generate(compiled.rules, app))
 
     deny = output["permissions"]["deny"]
     # Read denies: bare + recursive, Read and Edit ("~/.ssh" from base, "~/.aws" added)

@@ -1,28 +1,28 @@
 """AgentGenerator Protocol and registry."""
 
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
-from twsrt.lib.models import AppConfig, DiffResult, SecurityRule
+from twsrt.lib.models import AppConfig, DiffResult
+
+# ponytail: the translated input is a Policy for generators already on the
+# policy model and 4.x SecurityRules for the rest (plan S09-S11); it becomes
+# Policy once every generator has moved.
 
 
 class AgentGenerator(Protocol):
     @property
     def name(self) -> str: ...
 
-    def generate(self, rules: list[SecurityRule], config: AppConfig) -> str:
-        """Generate agent-specific config from security rules."""
+    def generate(self, source: Any, config: AppConfig, /) -> str:
+        """Generate agent-specific config."""
         ...
 
-    def compatibility_warnings(
-        self, rules: list[SecurityRule], config: AppConfig
-    ) -> list[str]:
+    def compatibility_warnings(self, source: Any, config: AppConfig, /) -> list[str]:
         """Describe lossy or safety-relevant agent translations."""
         ...
 
-    def diff(
-        self, rules: list[SecurityRule], target: Path, config: AppConfig
-    ) -> DiffResult:
+    def diff(self, source: Any, target: Path, config: AppConfig, /) -> DiffResult:
         """Compare generated config against existing target file."""
         ...
 
