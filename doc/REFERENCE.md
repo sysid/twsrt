@@ -232,7 +232,7 @@ flags-only mode srt enforces paths and hosts, and Copilot reports no path or hos
 | `network.localBinding` | exact `allowLocalBinding` | approx (macOS only) | lossy-safe (skipped) | **lossy-unsafe** → `allowLocalNetwork` (also permits connecting) |
 | `network.unixSockets` paths | exact | approx (macOS paths; Linux all or none) | exact (absolute files); directories and relative paths lossy-safe (skipped) | lossy-safe (skipped) |
 | `network.allUnixSockets` | exact | approx (as above) | exact `dangerously_allow_all_unix_sockets` | lossy-safe (skipped) |
-| `commands.deny` | unsupported (no command layer) | exact `Bash()` deny | exact `forbidden`, **only while `codex_rules` is set**; otherwise dropped without a finding | exact `--deny-tool`; without `copilot_output` **lossy-unsafe**; JetBrains **lossy-unsafe** |
+| `commands.deny` | unsupported (no command layer) | exact `Bash()` deny | exact `forbidden`; without `codex_rules` **lossy-unsafe** | exact `--deny-tool`; without `copilot_output` **lossy-unsafe**; JetBrains **lossy-unsafe** |
 | `commands.ask` | unsupported (no command layer) | exact `Bash()` ask | approx (Codex prompts by default) | lossy-safe (`--deny-tool`); without `copilot_output` **lossy-unsafe**; JetBrains **lossy-unsafe** |
 | `commands.allow` | exact (nothing to emit) | lossy-safe (not emitted) | lossy-safe (not emitted: would run unsandboxed) | lossy-safe (not emitted) |
 | `credentials` `deny` | exact | exact | exact | exact; without `copilot_output` **lossy-unsafe**; JetBrains **lossy-unsafe** |
@@ -294,16 +294,11 @@ target. `doctor` reports an entry that matches no finding in any profile (`stale
 | `credential-injection-unproven` | injection is unproven for this target (experimental) |
 | `credential-overlapping-wildcard` | an allowed wildcard covering an inject host stays terminated |
 | `credential-direct-dial` | terminated hosts are dialed directly, bypassing HTTPS_PROXY |
-| `credential-hand-set-dropped` | masking set by hand in the target was replaced |
 | `extension-skipped` | a vendor extension key has no counterpart in this target |
 | `posture-unconfined-tools` | in-process tools, MCP servers or hooks are not OS-confined |
 | `posture-software-checks` | in-process tools are checked in software only |
 | `posture-fail-open` | fail-closed is not expressible in user scope |
 | `posture-silent-deactivation` | another config layer can silently deactivate the profile |
-| `srt-key-skipped` | an srt-only setting has no counterpart in this target |
-
-`credential-hand-set-dropped` and `srt-key-skipped` are registered but not emitted by any
-target at present (Copilot reports dropped hand-set masking as a warning instead).
 
 ## Credential features
 
@@ -342,7 +337,7 @@ allowlist.
 
 | Vendor | Allowlisted keys |
 |---|---|
-| `srt` | every key of srt 0.0.83's schema that twsrt does not own, e.g. `allowPty`, `ignoreViolations`, `enableWeakerNetworkIsolation`, `network.allowMachLookup`, `network.httpProxyPort`, `filesystem.allowRead` (additive to `read.allow`); and `network.tlsTerminate.caCertPath`, `caKeyPath`, `extraCaCertPaths`, emitted only while twsrt renders termination (otherwise `extension-skipped`, because a `tlsTerminate` object alone terminates every host); `make srt-schema-check` keeps the table current |
+| `srt` | every key of srt 0.0.83's schema that twsrt does not own (`enabled` and `filesystem.disabled` are posture), e.g. `allowPty`, `ignoreViolations`, `enableWeakerNetworkIsolation`, `network.allowMachLookup`, `network.httpProxyPort`, `filesystem.allowRead` (additive to `read.allow`); and `network.tlsTerminate.caCertPath`, `caKeyPath`, `extraCaCertPaths`, emitted only while twsrt renders termination (otherwise `extension-skipped`, because a `tlsTerminate` object alone terminates every host); `make srt-schema-check` keeps the table current |
 | `claude` | `sandbox.network.allowMachLookup`, `sandbox.network.httpProxyPort`, `sandbox.network.socksProxyPort`, `sandbox.enableWeakerNetworkIsolation`, `sandbox.enableWeakerNestedSandbox`, `sandbox.ignoreViolations` |
 | `codex` | none yet |
 | `copilot` | none yet; JetBrains would classify each key as `lossy-safe` or `lossy-unsafe` |
@@ -386,7 +381,7 @@ srt receives the policy almost verbatim ([srt rendering](#srt-rendering)).
 | `network.allow` | `WebFetch(domain:X)` allow + `sandbox.network.allowedDomains` | `--allow-url 'X'` | domain `allow` |
 | `network.deny` | `WebFetch(domain:X)` deny + `sandbox.network.deniedDomains` | `--deny-url 'X'` | domain `deny` |
 | `commands.allow` | — | — | — (would auto-approve unsandboxed execution) |
-| `commands.deny` | `Bash(c)`, `Bash(c *)` deny | `--deny-tool 'shell(c)'` | prefix `forbidden`, only with `codex_rules` |
+| `commands.deny` | `Bash(c)`, `Bash(c *)` deny | `--deny-tool 'shell(c)'` | prefix `forbidden` (only with `codex_rules`) |
 | `commands.ask` | `Bash(c)`, `Bash(c *)` ask | `--deny-tool 'shell(c)'` (`lossy-safe`) | — (Codex prompts by default) |
 
 Every `read.deny` path also arrives as an implied `write.deny`; Claude drops
@@ -737,8 +732,8 @@ blast radius.
   every out-of-sandbox request; ~50 prompt rules add bulk, not security.
 
 `~/.codex/rules/twsrt.rules` therefore contains only `deny` → `forbidden`
-prefix rules, and only while `codex_rules` is set; without it, `commands.deny` is not compiled
-and, currently, no finding reports that. The rules govern requests to
+prefix rules, and only while `codex_rules` is set; without it, each `commands.deny` rule is a
+`lossy-unsafe` `command-rules-missing` finding. The rules govern requests to
 execute *outside* the sandbox; a command running inside the writable
 workspace (e.g. `git reset --hard`) never consults them. The kernel sandbox
 is the enforcement layer there. Hooks are not used as a compensating
@@ -1388,8 +1383,8 @@ Each is enforced in code; the linked section has the detail.
    writes a fragment; the compiled policy and the sections twsrt owns in target files are never
    hand-edited, and `diff` detects drift in both.
 2. **Every inexact translation is a finding** ([Findings](#findings)); an unaccepted
-   `lossy-unsafe` finding refuses the whole run before any write. Known gap: Codex
-   `commands.deny` without `codex_rules` is dropped without a finding.
+   `lossy-unsafe` finding refuses the whole run before any write. Every registered code is
+   emitted by some target (a test checks it).
 3. **Composition only adds** ([Compiler model](#compiler-model)): no override, no precedence.
 4. **A read-denied path is never writable**: every `read.deny` entry is also a `write.deny`
    entry, and the same string in `read.deny` and `write.allow` fails.

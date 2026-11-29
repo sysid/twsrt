@@ -131,7 +131,7 @@ gave only a false sense of security; `twsrt diff` reports it until then.
 | Claude: a `read.deny` path that does not exist at generation time | Treated as a directory (`Read(p/**)`/`Edit(p/**)` added) | Blocks more rather than less |
 | Unknown key, conflicting fragments, missing `filesystem.read.default` | Abort before writing | No output beats a guessed one |
 | A path that is empty, contains `$` or a `..` component, starts with `//`, or uses `~` without `/` | Compilation fails | The intended path cannot be known |
-| Turning a sandbox off | No core key exists; each target's posture is fixed ([ADR 0010](doc/adr/0010-no-modes-profiles-select-policy.md)). Exception: srt's own `filesystem.disabled` and `enableWeaker*` keys are on the `extensions.srt` allowlist (§7.1) | No generated agent config runs without a sandbox |
+| Turning a sandbox off | No key does: each target's posture is fixed, and an extension key that would switch it off (srt `enabled`, `filesystem.disabled`; Claude `sandbox.enabled`) fails compilation ([ADR 0010](doc/adr/0010-no-modes-profiles-select-policy.md)). Weakening keys remain allowed (§7.1) | No generated config runs without a sandbox |
 
 ### 3.4 Least privilege: a read deny implies a write deny
 
@@ -258,7 +258,7 @@ on). twsrt's core is therefore compiling paths, hosts and secrets into each nati
 | Agent reads it via a built-in tool | Each agent's deny list by hand | Agent rule (Claude `Read`, Copilot sandbox paths): one layer |
 | Agent overwrites a read-denied file inside the project | Depends on a hand-written write deny | Implied write deny in every target that can express the path; Copilot drops relative and unbounded globs (`lossy-unsafe`, refused unless accepted) |
 | Agent loosens the policy by editing a fragment or `config.toml` | Possible wherever a write root covers the config | Policy files write-denied in every target (§3.4) |
-| Agent runs `rm -rf /` | Added by hand per agent | `commands.deny` reaches Claude; Codex with `codex_rules` (out-of-sandbox requests only); Copilot CLI with `copilot_output`; JetBrains `lossy-unsafe` |
+| Agent runs `rm -rf /` | Added by hand per agent | `commands.deny` reaches Claude; Codex with `codex_rules` (out-of-sandbox requests only); Copilot CLI with `copilot_output`; otherwise, and for JetBrains, `lossy-unsafe` |
 | Agent sends data to `evil.com` via a command | Allowlist per agent by hand | Proxy blocks it in every target |
 | Agent sends data via a built-in fetch | Allowlist per agent by hand | Claude `WebFetch(domain:…)` rules, Copilot CLI URL rules: one layer; JetBrains has no URL rules |
 | Copilot runs a command meant to be `ask` | Runs (no ask tier) | `--deny-tool` flag (`lossy-safe`); without `copilot_output` `lossy-unsafe`, refused unless accepted |
@@ -281,8 +281,7 @@ A security document that omits known gaps is worse than none.
   consistently. `twsrt test` proves the rules you wrote are enforced, not that they are the right
   ones.
 - **Weakening extension keys.** `extensions.srt` passes srt keys through unjudged, including
-  `ignoreViolations`, `enableWeakerNestedSandbox`, `enableWeakerNetworkIsolation` and
-  `filesystem.disabled`, which turns srt's filesystem sandbox off entirely.
+  `ignoreViolations`, `enableWeakerNestedSandbox` and `enableWeakerNetworkIsolation`;
   `extensions.claude` likewise passes `sandbox.ignoreViolations` and `sandbox.enableWeaker*`.
 - **Accepted findings.** An entry in `[fidelity.accept]` is a deliberate hole; `generate` keeps
   reporting it.

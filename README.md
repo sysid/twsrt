@@ -50,7 +50,7 @@ in JetBrains.
 - Never hand-edit generated files: the next `generate -w` replaces the edit, and `twsrt diff`
   reports it. Edit the fragments (`twsrt edit`).
 
-### Findings: every compromise is visible
+### Every compromise is made visible
 
 No target expresses every rule exactly. For each rule a target cannot translate exactly, twsrt
 reports a **finding**:
@@ -65,7 +65,7 @@ reports a **finding**:
 So every compromise is either refused or written down in `config.toml`. Per-target detail:
 [REFERENCE: Translation table](doc/REFERENCE.md#translation-table).
 
-### Profiles select fragments
+### Flexibility via Profiles: select fragments use-case based
 
 A fragment is one slice of policy; a profile selects fragments and may extend other profiles.
 Composition only adds:
@@ -83,7 +83,7 @@ Composition only adds:
 - To drop a rule, select a profile without that fragment (typically per project).
 - The global files hold one profile at a time: the last `generate -w` wins.
 
-### Two enforcement layers (agent with a native sandbox)
+### Agents with a native sandbox: Two enforcement layers
 
 An agent's native sandbox confines only the commands it spawns. Its built-in tools run inside the
 agent process, outside that sandbox, and depend on the agent's own permission engine:
@@ -101,7 +101,7 @@ agent process, outside that sandbox, and depend on the agent's own permission en
 Paths, hosts and secrets are the core of the policy; command rules are a per-agent supplement.
 Rationale: [SECURITY_CONCEPT §3.1](SECURITY_CONCEPT.md#31-defense-in-depth).
 
-### One layer: an agent run inside srt
+### Agent run inside srt: just one layer
 
 `srt -c '<agent>'` puts the whole agent process under srt's kernel sandbox, built-in tools
 included, with the srt rendering of the policy:
@@ -275,7 +275,7 @@ does with them depends on the **credential features** selected for it in `config
 |---|---|---|---|---|
 | twsrt writes | `~/.claude/settings.json` (selective merge) | `~/.codex/config.toml`: profile `twsrt` and the keys pinning it; `codex_rules` file | `settings.json` keys `sandbox`, `allowedUrls`, `deniedUrls`; flag snippet | `sandbox*` options of each `github-copilot.xml` |
 | Paths and hosts | native sandbox, always on | native sandbox | native sandbox; flags-only: run under `srt` | native sandbox |
-| `commands.deny` | `Bash(…)` deny | `forbidden` rule, only with `codex_rules` | `--deny-tool` flag | — (`lossy-unsafe`) |
+| `commands.deny` | `Bash(…)` deny | `forbidden` rule; without `codex_rules` `lossy-unsafe` | `--deny-tool` flag | — (`lossy-unsafe`) |
 | `commands.ask` | `Bash(…)` ask | Codex default, not restated | `--deny-tool` flag (`lossy-safe`) | — (`lossy-unsafe`) |
 | `credentials` `deny` | `sandbox.credentials.envVars` | `shell_environment_policy.filters` exclude | `--secret-env-vars` flag | — (`lossy-unsafe`) |
 | Built-in tools | in-process, permission rules only | sandboxed subprocesses | in-process, checked in software | in-process, checked in software |
@@ -284,7 +284,7 @@ does with them depends on the **credential features** selected for it in `config
 | Agent | Must know |
 |---|---|
 | Claude Code | twsrt owns `permissions.deny`/`ask`, the `WebFetch(domain:…)` and `Edit(…)` allows, `permissions.blockReadsOutsideWorkingDirectories`, its `sandbox` keys and the allowlisted extension keys (removed on `-w` unless set in `extensions.claude`); hooks, plugins, model, `excludedCommands` and `autoAllowBashIfSandboxed` survive. File paths become `Read`/`Edit` permission rules, so the edit tools no longer prompt below `filesystem.write.allow` ([ADR 0002](doc/adr/0002-claude-file-rules-as-permission-rules.md)). Fixed: `sandbox.enabled: true`, `allowUnsandboxedCommands: false`, `failIfUnavailable: true`, `network.strictAllowlist: true` (a host outside `network.allow` is denied, never prompted). Hosts added by hand to `sandbox.network.deniedDomains` are dropped on `-w` (warned). One session without sandbox: `claude --settings '{"sandbox":{"enabled":false}}'` |
-| Codex | twsrt owns `default_permissions`, `approval_policy = "on-request"`, `approvals_reviewer = "user"`, `allow_login_shell = false`, `features.network_proxy = true`, the `twsrt` profile and the `exclude` filters. Without the proxy Codex ignores the domain rules and allows all egress. A top-level `sandbox_mode` aborts generation, but in *any other* config layer, or `--sandbox` on the CLI, it silently disables the profile: run `codex doctor` after changing Codex config. Without `codex_rules`, `commands.deny` is not compiled and no finding says so. Restart Codex after generating |
+| Codex | twsrt owns `default_permissions`, `approval_policy = "on-request"`, `approvals_reviewer = "user"`, `allow_login_shell = false`, `features.network_proxy = true`, the `twsrt` profile and the `exclude` filters. Without the proxy Codex ignores the domain rules and allows all egress. A top-level `sandbox_mode` aborts generation, but in *any other* config layer, or `--sandbox` on the CLI, it silently disables the profile: run `codex doctor` after changing Codex config. Without `codex_rules`, `commands.deny` reaches no Codex file (`lossy-unsafe`). Restart Codex after generating |
 | Copilot CLI | Native sandbox: `copilot_settings`, plus `copilot_output` for command rules and `--secret-env-vars` (without it they are `lossy-unsafe`). Flags-only: `copilot_output` alone, run under `srt`. Never run the native sandbox under srt. Path globs are literal in Copilot and mostly dropped (findings). twsrt owns `allowedUrls`/`deniedUrls`; URLs approved inside Copilot are removed on the next `-w` |
 | Copilot JetBrains | Close the IDE before `-w`: a running IDE's file is skipped (red warning, exit 0). List each IDE product and version in `copilot_jetbrains_xml`; new versions are not discovered |
 
@@ -352,7 +352,7 @@ sandboxes. [Sandbox probes](doc/REFERENCE.md#sandbox-probes).
 | srt anchors relative paths and `**/x` at its launch directory | `"**/.env"` protects nothing outside the launch directory | Use `~/` or absolute prefixes for rules that must hold everywhere |
 | Codex `sandbox_mode` in another config layer | The twsrt profile is silently ignored | `codex doctor` after changing Codex config |
 | Codex `--disable network_proxy` or `features.network_proxy = false` in another config layer | Domain rules ignored, unrestricted egress | Never disable the proxy; twsrt checks only the `config.toml` it writes |
-| `extensions.srt` passes srt keys unjudged | `filesystem.disabled`, `enableWeaker*`, `ignoreViolations` weaken srt | Review every extension key |
+| `extensions.srt` and `extensions.claude` pass keys unjudged | `enableWeaker*` and `ignoreViolations` weaken the sandbox | Review every extension key |
 
 Threat model, rationale and every known gap: [SECURITY_CONCEPT.md](SECURITY_CONCEPT.md).
 
