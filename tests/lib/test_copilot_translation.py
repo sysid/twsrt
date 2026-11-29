@@ -301,11 +301,14 @@ def test_no_masked_secret_reaches_any_target_silently(
     features: frozenset[str], tmp_path: Path
 ) -> None:
     pol = policy(MASKED_ONLY)
-    srt = translate_srt(pol, features)
-    srt_entries = {
-        e["name"] for e in srt.document.get("credentials", {}).get("envVars", [])
-    }
-    assert _handled(srt_entries, srt.findings)
+    # FR-107: the loader refuses srt mask without tls-terminate; srt never
+    # sees that feature set.
+    if "mask" not in features or "tls-terminate" in features:
+        srt = translate_srt(pol, features)
+        srt_entries = {
+            e["name"] for e in srt.document.get("credentials", {}).get("envVars", [])
+        }
+        assert _handled(srt_entries, srt.findings)
 
     config = AppConfig(
         copilot_settings_path=tmp_path / "settings.json",

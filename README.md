@@ -275,7 +275,7 @@ does with them depends on the **credential features** selected for it in `config
 | Feature | srt | Claude Code | Codex | Copilot CLI | Copilot JetBrains |
 |---|---|---|---|---|---|
 | `deny`: remove the variable | yes | yes | yes | yes (needs `copilot_output`) | no |
-| `mask`: placeholder, real value only at inject hosts | yes, experimental | yes | no | yes (needs `copilot_settings`), experimental | no |
+| `mask`: placeholder, real value only at inject hosts | yes, experimental; needs `tls-terminate` | yes | no | yes (needs `copilot_settings`), experimental | no |
 | `tls-terminate`: terminate TLS only for inject hosts | yes | approx | no | native | no |
 | Default | `deny` | `deny` | `deny` | `deny` | none |
 

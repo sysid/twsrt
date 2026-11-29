@@ -77,3 +77,13 @@ def test_experimental_cells_are_srt_and_copilot_mask() -> None:
         if is_experimental(target, feature)
     }
     assert experimental == {("srt", "mask"), ("copilot", "mask")}
+
+
+def test_srt_mask_requires_tls_terminate() -> None:
+    """FR-107: srt 0.0.83 refuses masked variables without network.tlsTerminate."""
+    with pytest.raises(ValueError, match="srt.*mask requires tls-terminate"):
+        resolve_features("srt", ["deny", "mask"])
+
+
+def test_other_targets_mask_without_tls_terminate() -> None:
+    assert resolve_features("claude", ["deny", "mask"]) == {"deny", "mask"}

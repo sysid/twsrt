@@ -17,7 +17,6 @@ from twsrt.lib.policy import Policy
 from twsrt.lib.srt import translate
 
 DENY = frozenset({"deny"})
-MASK = frozenset({"deny", "mask"})
 TERMINATE = frozenset({"deny", "mask", "tls-terminate"})
 
 
@@ -263,24 +262,6 @@ class TestCredentials:
             ("credential-visible", Fidelity.LOSSY_UNSAFE, "OPENAI_API_KEY"),
         }
 
-    def test_mask_terminates_every_host_without_tls_terminate(self) -> None:
-        translation = translate(compiled(MASKED), MASK)
-        assert translation.document["credentials"]["envVars"] == [
-            {"name": "JIRA_TOKEN", "mode": "mask", "injectHosts": ["jira.example.com"]},
-            {"name": "OPENAI_API_KEY", "mode": "deny"},
-        ]
-        assert "tlsTerminate" not in translation.document["network"]
-        found = {f.code: f for f in translation.findings}
-        assert set(found) == {
-            "credential-injection-unproven",
-            "credential-terminates-all",
-            "credential-direct-dial",
-        }
-        assert all(f.fidelity is Fidelity.APPROX for f in found.values())
-        direct = found["credential-direct-dial"].message
-        assert "*.example.com, jira.example.com, pypi.org" in direct
-        assert "HTTPS_PROXY" in direct
-
     def test_tls_terminate_excludes_hosts_overlapping_no_inject_host(self) -> None:
         translation = translate(compiled(MASKED), TERMINATE)
         assert translation.document["network"]["tlsTerminate"] == {
@@ -295,8 +276,11 @@ class TestCredentials:
         wildcard = found["credential-overlapping-wildcard"]
         assert wildcard.rule == "*.example.com"
         assert "jira.example.com" in wildcard.message
+        # FR-115: every allowed host not excluded is terminated, the overlapping
+        # wildcard included.
         direct = found["credential-direct-dial"].message
-        assert "jira.example.com" in direct and "pypi.org" not in direct
+        assert "*.example.com, jira.example.com" in direct
+        assert "pypi.org" not in direct
 
     def test_inject_wildcard_overlaps_allowed_subdomain(self) -> None:
         policy = compiled(
@@ -336,7 +320,7 @@ class TestCredentials:
         assert translation.findings == ()
 
 
-@pytest.mark.parametrize("features", [DENY, MASK, TERMINATE, frozenset()])
+@pytest.mark.parametrize("features", [DENY, TERMINATE, frozenset()])
 def test_masked_value_never_reaches_srt_unremoved_silently(features) -> None:
     """FR-105 for srt: a masked variable is masked, denied, or refused."""
     translation = translate(compiled(MASKED), features)
@@ -350,3 +334,43 @@ def test_masked_value_never_reaches_srt_unremoved_silently(features) -> None:
         if f.code == "credential-visible" and f.fidelity is Fidelity.LOSSY_UNSAFE
     }
     assert "JIRA_TOKEN" in entries or "JIRA_TOKEN" in visible
+
+
+CA = {
+    "caCertPath": "/etc/ca.pem",
+    "caKeyPath": "/etc/ca.key",
+    "extraCaCertPaths": ["/etc/corp.pem"],
+}
+
+
+class TestTerminationCaKeys:
+    """FR-038: CA settings for termination come from extensions.srt."""
+
+    def test_merged_into_the_rendered_termination(self) -> None:
+        policy = compiled(
+            {**MASKED, "extensions": {"srt": {"network": {"tlsTerminate": CA}}}}
+        )
+        translation = translate(policy, TERMINATE)
+        assert translation.document["network"]["tlsTerminate"] == {
+            **CA,
+            "excludeDomains": ["pypi.org"],
+        }
+        assert "extension-skipped" not in {f.code for f in translation.findings}
+
+    def test_not_emitted_without_termination(self) -> None:
+        policy = compiled(
+            {
+                "network": {"allow": ["pypi.org"]},
+                "extensions": {"srt": {"network": {"tlsTerminate": CA}}},
+            }
+        )
+        translation = translate(policy, TERMINATE)
+        assert "tlsTerminate" not in translation.document["network"]
+        skipped = {
+            (f.rule, f.fidelity)
+            for f in translation.findings
+            if f.code == "extension-skipped"
+        }
+        assert skipped == {
+            (f"network.tlsTerminate.{key}", Fidelity.LOSSY_SAFE) for key in CA
+        }

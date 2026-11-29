@@ -230,7 +230,7 @@ in the sections below.
 | `commands.ask` | unsupported (as `commands.deny`) | exact `Bash()` ask | approx (Codex prompts by default) | lossy-safe (`--deny-tool`); JetBrains **lossy-unsafe** |
 | `commands.allow` | exact (no layer needed) | lossy-safe (not emitted, as today) | lossy-safe (never emitted: would run unsandboxed, H11) | lossy-safe |
 | `credentials` `deny` | exact (FR-110) | exact (FR-120) | exact (FR-154) | exact (FR-130); without `copilot_output` **lossy-unsafe** (FR-132); JetBrains **lossy-unsafe** (FR-140) |
-| `credentials` `mask`, `mask` active | approx: engine terminates every host unless `tls-terminate` (FR-111, FR-114) | approx (FR-123) | — (not selectable) | exact (FR-133); JetBrains **lossy-unsafe** |
+| `credentials` `mask`, `mask` active | approx: `mask` requires `tls-terminate` (FR-107, FR-111, FR-115) | approx (FR-123) | — (not selectable) | exact (FR-133); JetBrains **lossy-unsafe** |
 | `credentials` `mask`, `mask` not active | lossy-safe → `deny` (FR-103) | lossy-safe → `deny` | lossy-safe → `deny` | lossy-safe → `deny` |
 | `tls-terminate` active | exact (FR-112) | approx (FR-123) | — | — (native) |
 
@@ -302,16 +302,17 @@ target. `doctor` reports an entry that matches no finding in any profile (`stale
 | Feature | srt | Claude Code | Codex | Copilot CLI | Copilot JetBrains |
 |---|---|---|---|---|---|
 | `deny` (remove the variable) | yes | yes | yes | yes (needs `copilot_output`) | no |
-| `mask` (placeholder, substituted at inject hosts) | yes, experimental | yes | no | yes (needs `copilot_settings`), experimental | no |
+| `mask` (placeholder, substituted at inject hosts) | yes, experimental; requires `tls-terminate` | yes | no | yes (needs `copilot_settings`), experimental | no |
 | `tls-terminate` (termination scoped to inject hosts) | yes | approx (Claude ≤ 2.1.332 drops `excludeDomains`) | no | native, nothing to emit | no |
 | Default | `deny` | `deny` | `deny` | `deny` | none |
 
-Selecting an unsupported feature, an unknown name, or `tls-terminate` without `mask` is a load
-error. An experimental cell works and adds an `approx` `credential-injection-unproven` finding.
+Selecting an unsupported feature, an unknown name, `tls-terminate` without `mask`, or srt
+`mask` without `tls-terminate` (srt 0.0.83 refuses masked variables without
+`network.tlsTerminate`) is a load error. An experimental cell works and adds an `approx` `credential-injection-unproven` finding.
 
 | Target | `deny` | `mask` |
 |---|---|---|
-| srt | `credentials.envVars: [{name, mode: "deny"}]`, sorted by name | `{name, mode: "mask", injectHosts}`; with `tls-terminate`, `network.tlsTerminate.excludeDomains` lists every allowed host overlapping no inject host |
+| srt | `credentials.envVars: [{name, mode: "deny"}]`, sorted by name | `{name, mode: "mask", injectHosts}` and `network.tlsTerminate.excludeDomains` listing every allowed host overlapping no inject host; the terminated hosts are named in a finding. CA settings from `extensions.srt` are merged in |
 | Claude Code | `sandbox.credentials.envVars` entries, owned and removed when empty | as srt, with `sandbox.network.tlsTerminate` under `tls-terminate` |
 | Codex | `shell_environment_policy.filters."<NAME>" = "exclude"`; twsrt owns the set of `"exclude"` filters, keeps `"include"` filters and every other key, warns about dropped ones; legacy `exclude`/`include_only` keys fail generation | — |
 | Copilot CLI | one `--secret-env-vars=A,B` flag, sorted | `sandbox.credentials.envVars.<NAME>.injectHosts`; hand-set entries the policy does not mask are dropped with a warning |
@@ -332,7 +333,7 @@ allowlist.
 
 | Vendor | Allowlisted keys |
 |---|---|
-| `srt` | every key of srt 0.0.83's schema that twsrt does not own, e.g. `allowPty`, `ignoreViolations`, `enableWeakerNetworkIsolation`, `network.allowMachLookup`, `network.httpProxyPort`, `filesystem.allowRead` (additive to `read.allow`); `make srt-schema-check` keeps the table current |
+| `srt` | every key of srt 0.0.83's schema that twsrt does not own, e.g. `allowPty`, `ignoreViolations`, `enableWeakerNetworkIsolation`, `network.allowMachLookup`, `network.httpProxyPort`, `filesystem.allowRead` (additive to `read.allow`); and `network.tlsTerminate.caCertPath`, `caKeyPath`, `extraCaCertPaths`, emitted only while twsrt renders termination (otherwise `extension-skipped`, because a `tlsTerminate` object alone terminates every host); `make srt-schema-check` keeps the table current |
 | `claude` | `sandbox.network.allowMachLookup`, `sandbox.network.httpProxyPort`, `sandbox.network.socksProxyPort`, `sandbox.enableWeakerNetworkIsolation`, `sandbox.enableWeakerNestedSandbox`, `sandbox.ignoreViolations` |
 | `codex` | none yet |
 | `copilot` | none yet; JetBrains would classify each key as `lossy-safe` or `lossy-unsafe` |
