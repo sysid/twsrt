@@ -74,7 +74,7 @@ Keys removed in 4.0 (`claude_settings_yolo`, `copilot_output_yolo`, `claude_sync
 | `network.allow` / `.deny` | hosts | `x`, `*.x` (strict subdomains), `**.x` (apex and subdomains), IPv4 or `[IPv6]` (each optionally `:port`), CIDR (no port) |
 | `network.localBinding`, `network.allUnixSockets` | bool | Local binding; all Unix sockets |
 | `network.unixSockets` | paths | Unix socket grants |
-| `commands.deny` / `.ask` / `.allow` | strings | Command rules |
+| `commands.deny` / `.ask` / `.allow` | strings | Command rules; a blank string fails |
 | `credentials.envVars.<NAME>` | object | `{"mode": "deny"}` or `{"mode": "mask", "injectHosts": [host, *.host, …]}`; `NAME` matches `[A-Za-z_][A-Za-z0-9_]*`; every inject host must be allowed by `network.allow` |
 | `extensions.<vendor>` | object | Vendor-native keys on that vendor's allowlist ([Vendor extensions](#vendor-extensions)) |
 

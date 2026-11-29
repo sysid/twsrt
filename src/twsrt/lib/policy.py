@@ -151,6 +151,13 @@ def parse_host(text: str) -> HostRule:
     return HostRule(text, "ip", name, port)
 
 
+def parse_command(text: str) -> str:
+    """A command prefix; blank would render as `Bash()` or a Codex rule error."""
+    if not text.strip():
+        raise ValueError(f"Invalid command {text!r}: must not be blank")
+    return text
+
+
 def parse_inject_host(text: str) -> str:
     """A hostname or `*.`-pattern; no `**.`, port, scheme, path or bare `*` (FR-083)."""
     name = text.removeprefix("*.")
