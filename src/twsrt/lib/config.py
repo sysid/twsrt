@@ -189,7 +189,7 @@ def validate_profile_name(name: str, directory_owners: dict[str, str]) -> None:
 def string_list(value: Any, where: str) -> list[str]:
     if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
         raise ValueError(f"{where} must be a list of names")
-    return list(value)
+    return [str(v) for v in value]  # every item checked above
 
 
 def reject_cycles(profiles: Mapping[str, Any]) -> None:
