@@ -6,6 +6,7 @@ schema (FR-070). A schema-1 file fails with the way forward (FR-071).
 
 from __future__ import annotations
 
+import os
 import tomllib
 import unicodedata
 from collections.abc import Iterable, Mapping
@@ -215,11 +216,13 @@ def policy_files(paths: Iterable[Path]) -> list[str]:
     symlinked path also carries its real path: srt keeps a link spelling whose
     target leaves the link's tree (a stow-managed ~/.config), while Seatbelt
     matches the real path, so the link spelling alone would deny nothing.
+    The link spelling is normalized lexically: a configured `../shared/x.jsonc`
+    keeps its `..` through absolute(), and the compiler rejects `..` in rules.
     """
     spellings = (
         tilde(spelling)
         for path in paths
-        for spelling in (path.absolute(), path.resolve())
+        for spelling in (Path(os.path.normpath(path.absolute())), path.resolve())
     )
     return list(dict.fromkeys(spellings))
 
