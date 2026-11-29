@@ -12,25 +12,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from twsrt.lib.codex import _classify_path, _has_glob
-from twsrt.lib.models import Action, AppConfig, Scope, SecurityRule
+from twsrt.lib.fidelity import Fidelity, Finding
+from twsrt.lib.models import AppConfig
+from twsrt.lib.policy import HostRule, PathRule, Policy
+from twsrt.lib.srt import rendered_hosts
 
 
 SOFTWARE_ONLY_WARNING = (
     "Copilot confines shell, MCP and LSP processes at OS level; its in-process "
     "file tools and web fetch are checked in software only (ADR 0009)"
-)
-# Pass-through SRT fields (sources.py) with no Copilot setting.
-_UNTRANSLATED_NETWORK_KEYS = (
-    "allowUnixSockets",
-    "allowAllUnixSockets",
-    "allowMachLookup",
-    "httpProxyPort",
-    "socksProxyPort",
-)
-_UNTRANSLATED_SANDBOX_KEYS = (
-    "enableWeakerNetworkIsolation",
-    "enableWeakerNestedSandbox",
-    "ignoreViolations",
 )
 
 
@@ -52,110 +42,208 @@ class SandboxPolicy:
 
 
 def build_policy(
-    rules: list[SecurityRule], config: AppConfig
-) -> tuple[SandboxPolicy, list[str]]:
-    """Translate rules into a policy plus warnings for every lossy mapping."""
-    config.require_sandbox("Copilot")
-    warnings: list[str] = []
+    policy: Policy, config: AppConfig, target: str
+) -> tuple[SandboxPolicy, list[Finding]]:
+    """Translate the policy into Copilot's sandbox content plus findings for *target*."""
+    findings = _Findings(target)
+    fs = policy.filesystem
     denied: set[str] = set()
     readonly: set[str] = set()
     readwrite: set[str] = set()
     add_cwd = False
-    skipped: set[str] = set()
 
-    for rule in rules:
-        if rule.scope not in (Scope.READ, Scope.WRITE):
-            continue
-        pattern = _strip_subtree_suffix(rule.pattern)
-        is_allow = rule.scope == Scope.WRITE and rule.action == Action.ALLOW
-        bucket = (
-            readwrite if is_allow else denied if rule.scope == Scope.READ else readonly
+    if fs.read_default == "allow":
+        findings.add(
+            "read-default-grants-only",
+            Fidelity.LOSSY_SAFE,
+            "filesystem.read.default",
+            "Copilot reads only its default grants and the listed paths; it has no "
+            "read-all switch",
         )
-
-        normalized, relative = _classify_path(pattern)
-        if relative:
-            if is_allow and normalized in (".", ".git"):
-                # Copilot grants the cwd (switch) and a repository's .git itself.
-                add_cwd = add_cwd or normalized == "."
-            else:
-                skipped.add(rule.pattern)
-        elif not _has_glob(pattern):
-            bucket.add(_absolute(pattern))
-        elif _is_bounded_glob(pattern):
-            # srt's `*` matches dot-entries; glob's does not by default.
-            matches = sorted(
-                glob.glob(os.path.expanduser(pattern), include_hidden=True)
+    for rule in fs.read_deny:
+        _place(rule, denied, findings, deny=True)
+    for rule in fs.write_deny:
+        if rule not in fs.read_deny:  # read denies arrive as write denies too
+            _place(rule, readonly, findings, deny=True)
+    for rule in fs.write_allow:
+        if _classify_path(_strip_subtree_suffix(rule.text)) in (
+            (".", True),
+            (".git", True),
+        ):
+            # Copilot grants the cwd (switch) and a repository's .git itself.
+            add_cwd = add_cwd or _classify_path(rule.text)[0] == "."
+            continue
+        _place(rule, readwrite, findings, deny=False)
+    for rule in fs.read_allow:
+        if _inside_any(rule.text, fs.read_deny):
+            findings.add(
+                "read-carve-out-dropped",
+                Fidelity.LOSSY_SAFE,
+                rule.text,
+                f"Copilot lets a denied path win; the read grant {rule.text} inside "
+                "it is dropped",
             )
-            bucket.update(matches)
-            warnings.append(
-                f"Copilot paths have no wildcards: {rule.pattern} expanded to "
-                f"{len(matches)} existing path(s) as a snapshot; regenerate when "
-                "they change"
-            )
-        else:
-            skipped.add(rule.pattern)
+            continue
+        _place(rule, readonly, findings, deny=False)
 
-    # denyRead implies denyWrite (ADR 0001); a read-only entry would re-grant read.
+    # A read deny implies a write deny (ADR 0001); a read-only entry would
+    # re-grant read.
     readonly -= denied
     readonly |= _target_files(config) - denied
 
     for path in sorted(readwrite & (denied | readonly)):
-        warnings.append(
+        findings.add(
+            "path-deny-overrides-grant",
+            Fidelity.LOSSY_SAFE,
+            path,
             f"Copilot read/write path {path} equals a denied or read-only path; "
-            "kept the deny and skipped the read/write grant"
+            "kept the deny and skipped the read/write grant",
         )
     readwrite -= denied | readonly
 
-    if skipped:
-        warnings.append(
-            "Copilot paths have no unbounded wildcards or cwd-relative form; "
-            f"skipped {len(skipped)} entr(ies): " + ", ".join(sorted(skipped))
+    network = policy.network
+    allowed = _hosts(network.allow, findings, allow=True)
+    blocked = _hosts(network.deny, findings, allow=False)
+    for raw in network.unix_sockets:
+        findings.add(
+            "unix-socket-skipped",
+            Fidelity.LOSSY_SAFE,
+            raw,
+            f"Copilot has no Unix socket grant; skipped {raw} (its own Seatbelt "
+            "profile decides)",
         )
-
-    allowed = sorted({r.pattern for r in rules if _is_network(r, Action.ALLOW)})
-    blocked = sorted({r.pattern for r in rules if _is_network(r, Action.DENY)})
-    for domain in [*allowed, *blocked]:
-        if _strip_port(domain) != domain:
-            warnings.append(
-                f"Copilot host rules take no port; {domain} applies to every port "
-                f"as {_strip_port(domain)}"
-            )
-    local_network = config.network_config.get("allowLocalBinding") is True
-    if local_network:
-        warnings.append(
-            "SRT allowLocalBinding only permits binding; Copilot allowLocalNetwork "
-            "also permits connecting to loopback"
+    if network.all_unix_sockets:
+        findings.add(
+            "unix-socket-skipped",
+            Fidelity.LOSSY_SAFE,
+            "network.allUnixSockets",
+            "Copilot has no Unix socket grant; its own Seatbelt profile decides",
         )
-    untranslated = sorted(
-        [k for k in _UNTRANSLATED_NETWORK_KEYS if k in config.network_config]
-        + [k for k in _UNTRANSLATED_SANDBOX_KEYS if k in config.sandbox_config]
+    if network.local_binding:
+        findings.add(
+            "local-binding-widened",
+            Fidelity.LOSSY_UNSAFE,
+            "network.localBinding",
+            "localBinding only permits binding; Copilot allowLocalNetwork also "
+            "permits connecting to loopback",
+        )
+    findings.add(
+        "posture-software-checks",
+        Fidelity.UNSUPPORTED,
+        "posture",
+        SOFTWARE_ONLY_WARNING,
     )
-    if untranslated:
-        warnings.append(
-            "Copilot has no equivalent for SRT fields (its own Seatbelt profile "
-            "decides): " + ", ".join(untranslated)
-        )
-    warnings.append(SOFTWARE_ONLY_WARNING)
+    findings.add(
+        "posture-fail-open",
+        Fidelity.UNSUPPORTED,
+        "posture",
+        "Copilot's failClosed cannot be set from user scope",
+    )
 
-    policy = SandboxPolicy(
+    sandbox = SandboxPolicy(
         readwrite=sorted(readwrite),
         readonly=sorted(readonly),
         denied=sorted(denied),
         add_cwd=add_cwd,
-        allowed_hosts=sorted({_strip_port(d) for d in allowed}),
-        blocked_hosts=sorted({_strip_port(d) for d in blocked}),
-        # Copilot reads an empty allowlist as "no restriction", srt as "no
-        # network": the empty case must switch outbound off.
-        allow_outbound=bool(allowed),
-        allow_local_network=local_network,
-        allowed_urls=allowed,
-        denied_urls=blocked,
+        allowed_hosts=sorted({_strip_port(h) for h in allowed}),
+        blocked_hosts=sorted({_strip_port(h) for h in blocked}),
+        # Copilot reads an empty allowlist as "no restriction"; mode off must
+        # switch outbound off (FR-041).
+        allow_outbound=network.mode == "allowlist",
+        allow_local_network=network.local_binding,
+        allowed_urls=sorted(h for h in allowed if not _is_cidr(h)),
+        denied_urls=sorted(h for h in blocked if not _is_cidr(h)),
     )
-    return policy, warnings
+    return sandbox, findings.items
 
 
-def _is_network(rule: SecurityRule, action: Action) -> bool:
-    return rule.scope == Scope.NETWORK and rule.action == action
+class _Findings:
+    """Findings for one target, each (code, rule) once."""
+
+    def __init__(self, target: str) -> None:
+        self.target = target
+        self.items: list[Finding] = []
+
+    def add(self, code: str, fidelity: Fidelity, rule: str, message: str) -> None:
+        if not any(f.code == code and f.rule == rule for f in self.items):
+            self.items.append(Finding(self.target, code, fidelity, rule, message))
+
+
+def _place(rule: PathRule, bucket: set[str], findings: _Findings, deny: bool) -> None:
+    pattern = _strip_subtree_suffix(rule.text)
+    _, relative = _classify_path(pattern)
+    lossy = Fidelity.LOSSY_UNSAFE if deny else Fidelity.LOSSY_SAFE
+    if _has_glob(pattern) and not _is_bounded_glob(pattern):
+        findings.add(
+            "path-glob-dropped",
+            lossy,
+            rule.text,
+            "Copilot paths have no unbounded wildcards; skipped " + rule.text,
+        )
+    elif relative:
+        findings.add(
+            "path-relative-dropped" if deny else "path-allow-skipped",
+            lossy,
+            rule.text,
+            "Copilot paths have no cwd-relative form; skipped " + rule.text,
+        )
+    elif not _has_glob(pattern):
+        bucket.add(_absolute(pattern))
+    else:
+        # srt's `*` matches dot-entries; glob's does not by default.
+        matches = sorted(glob.glob(os.path.expanduser(pattern), include_hidden=True))
+        bucket.update(matches)
+        findings.add(
+            "path-glob-snapshot",
+            Fidelity.APPROX,
+            rule.text,
+            f"Copilot paths have no wildcards: {rule.text} expanded to "
+            f"{len(matches)} existing path(s) as a snapshot; regenerate when they "
+            "change",
+        )
+
+
+def _inside_any(path: str, denies: tuple[PathRule, ...]) -> bool:
+    expanded = os.path.expanduser(path)
+    return any(
+        rule.kind == "literal"
+        and expanded.startswith(os.path.expanduser(rule.text).rstrip("/") + "/")
+        for rule in denies
+    )
+
+
+def _hosts(rules: tuple[HostRule, ...], findings: _Findings, allow: bool) -> list[str]:
+    """Host patterns with ports kept (URL rules); the host lists strip them."""
+    hosts: list[str] = []
+    for rule in rules:
+        if rule.form == "apex_and_subdomains":
+            findings.add(
+                "host-apex-split",
+                Fidelity.APPROX,
+                rule.text,
+                f"emitted as {rule.host} and *.{rule.host}",
+            )
+        if rule.port is not None:
+            findings.add(
+                "host-port-widened" if allow else "host-port-all-ports",
+                Fidelity.LOSSY_UNSAFE if allow else Fidelity.LOSSY_SAFE,
+                rule.text,
+                f"Copilot host rules take no port; {rule.text} applies to every port "
+                f"as {_strip_port(rule.text)}",
+            )
+        if not allow and rule.form == "exact":
+            findings.add(
+                "host-deny-subdomains",
+                Fidelity.LOSSY_SAFE,
+                rule.text,
+                f"Copilot blocks {rule.text} together with its subdomains",
+            )
+        hosts.extend(rendered_hosts((rule,)) if rule.form != "cidr" else [rule.text])
+    return sorted(set(hosts))
+
+
+def _is_cidr(host: str) -> bool:
+    return "/" in host
 
 
 def _strip_port(domain: str) -> str:
