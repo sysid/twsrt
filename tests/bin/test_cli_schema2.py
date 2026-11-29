@@ -306,6 +306,34 @@ class TestProjectMode:
             "srt-settings.json",
         ]
 
+    def test_project_refuses_an_unaccepted_srt_finding_and_writes_nothing(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        """--project writes srt-settings.json, so srt's findings refuse too (FR-012)."""
+        config = self._project(tmp_path, monkeypatch)
+        (tmp_path / "policy/base.jsonc").write_text(
+            '{"filesystem": {"read": {"default": "allow"}},'
+            ' "credentials": {"envVars": {"JIRA_TOKEN": {"mode": "deny"}}}}'
+        )
+        config.write_text(config.read_text() + "\n[credential_features]\nsrt = []\n")
+
+        result = run(config, "generate", "-w", "--project")
+
+        assert result.exit_code == 1
+        assert 'srt = ["credential-visible:JIRA_TOKEN"]' in result.stderr
+        assert not (tmp_path / "work/.twsrt").exists()
+
+    def test_project_findings_list_srt_and_claude(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        config = self._project(tmp_path, monkeypatch)
+
+        result = run(config, "generate", "--project", "--findings")
+
+        assert result.exit_code == 0, result.output
+        assert "srt:" in result.stderr
+        assert "claude:" in result.stderr
+
     def test_project_preview_lists_exactly_the_files_write_writes(
         self, tmp_path: Path, monkeypatch
     ) -> None:
