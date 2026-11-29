@@ -2,7 +2,7 @@
   <img src="doc/twsrt-logo.png" width="300" />
 </p>
 
-# The Wild Sandbox Rodeo Toolkit - twsrt
+# Trustworthy Sandbox Rule Translation
 
 ![demo](./doc/demo.gif)
 
