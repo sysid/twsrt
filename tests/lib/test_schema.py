@@ -76,6 +76,8 @@ def test_unknown_keys_fail_with_path_and_pointer(document: dict, pointer: str) -
         {"network": {"allow": ["https://github.com"]}},
         {"filesystem": {"write": {"allow": ["$HOME/x"]}}},
         {"commands": {"deny": [1]}},
+        {"commands": {"deny": [""]}},
+        {"commands": {"ask": ["   "]}},
         {"credentials": {"envVars": {"1BAD": {"mode": "deny"}}}},
         {"credentials": {"envVars": {"A": {"mode": "inject"}}}},
         {"credentials": {"envVars": {"A": {"mode": "mask"}}}},

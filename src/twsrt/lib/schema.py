@@ -18,6 +18,7 @@ from twsrt.lib.policy import (
     EXTENSION_VENDORS,
     NETWORK_MODES,
     READ_DEFAULTS,
+    parse_command,
     parse_host,
     parse_inject_host,
     parse_path,
@@ -121,7 +122,7 @@ class _Validator:
     def commands(self, value: Any, pointer: str) -> None:
         section = self.obj(value, pointer, COMMAND_ACTIONS)
         for key, commands in section.items():
-            self.strings(commands, f"{pointer}/{key}")
+            self.strings(commands, f"{pointer}/{key}", parse_command)
 
     def credentials(self, value: Any, pointer: str) -> None:
         section = self.obj(value, pointer, ("envVars",))
