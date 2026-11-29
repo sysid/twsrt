@@ -7,14 +7,18 @@ agent it wraps, so they are reported `unsupported` here, never refused
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable
 from copy import deepcopy
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
-from twsrt.lib.capabilities import is_experimental
+from twsrt.lib.capabilities import is_experimental, resolve_features
 from twsrt.lib.extensions import entries
 from twsrt.lib.fidelity import Finding, Fidelity
+from twsrt.lib.jsonc import read_json_object
+from twsrt.lib.models import AppConfig, DiffResult
 from twsrt.lib.policy import HostRule, Policy
 
 TARGET = "srt"
@@ -54,6 +58,58 @@ def translate(policy: Policy, features: frozenset[str]) -> Translation:
     _credentials(policy, features, document, findings)
     _apply_extensions(policy, document)
     return Translation(document, tuple(findings))
+
+
+class SrtGenerator:
+    """srt as a target like the agents (FR-077): written only when selected."""
+
+    @property
+    def name(self) -> str:
+        return TARGET
+
+    def generate(self, policy: Policy, config: AppConfig) -> str:
+        return json.dumps(self.render(policy, config).document, indent=2)
+
+    def render(self, policy: Policy, config: AppConfig) -> Translation:
+        return translate(policy, features(config))
+
+    def findings(self, policy: Policy, config: AppConfig) -> list[Finding]:
+        return list(self.render(policy, config).findings)
+
+    def compatibility_warnings(self, policy: Policy, config: AppConfig) -> list[str]:
+        return []
+
+    def render_write_files(self, policy: Policy, config: AppConfig) -> dict[Path, str]:
+        """srt reads the whole file: twsrt owns all of it."""
+        return {config.require_target(TARGET): self.generate(policy, config) + "\n"}
+
+    def diff(self, policy: Policy, target: Path, config: AppConfig) -> DiffResult:
+        generated = _leaves(self.render(policy, config).document)
+        existing = _leaves(read_json_object(target)) if target.exists() else {}
+        missing = sorted(k for k, v in generated.items() if existing.get(k) != v)
+        extra = sorted(
+            k for k, v in existing.items() if k not in generated or generated[k] != v
+        )
+        return DiffResult(TARGET, missing, extra, not missing and not extra)
+
+
+def features(config: AppConfig) -> frozenset[str]:
+    """srt's active credential features: configured, else the matrix default."""
+    if TARGET in config.credential_features:
+        return config.credential_features[TARGET]
+    return resolve_features(TARGET, None)
+
+
+def _leaves(document: dict[str, Any], prefix: str = "") -> dict[str, str]:
+    """{dotted key: JSON value} of every non-object value, for diff entries."""
+    leaves: dict[str, str] = {}
+    for key, value in document.items():
+        path = f"{prefix}.{key}" if prefix else key
+        if isinstance(value, dict) and value:
+            leaves.update(_leaves(value, path))
+        else:
+            leaves[path] = json.dumps(value, sort_keys=True)
+    return leaves
 
 
 def rendered_hosts(rules: Iterable[HostRule]) -> list[str]:

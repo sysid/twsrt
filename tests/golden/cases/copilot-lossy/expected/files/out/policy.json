@@ -1,0 +1,53 @@
+{
+  "commands": {
+    "ask": [
+      "git push"
+    ],
+    "deny": [
+      "sudo"
+    ]
+  },
+  "filesystem": {
+    "read": {
+      "default": "allow",
+      "deny": [
+        "**/.twsrt",
+        "relative-secret",
+        "~/keys/*.pem"
+      ]
+    },
+    "write": {
+      "allow": [
+        ".",
+        ".git",
+        "~/dev"
+      ],
+      "deny": [
+        "**/.twsrt",
+        "/**/*.lock",
+        "<ROOT>/config.toml",
+        "<ROOT>/out/policy.json",
+        "<ROOT>/out/srt-settings.json",
+        "<ROOT>/policy/bash-base.jsonc",
+        "<ROOT>/policy/read-default.jsonc",
+        "<ROOT>/policy/srt-base.jsonc",
+        "relative-secret",
+        "~/keys/*.pem"
+      ]
+    }
+  },
+  "network": {
+    "allow": [
+      "*.example.org",
+      "api.example.com:443"
+    ],
+    "deny": [
+      "bad.example.org"
+    ],
+    "localBinding": true,
+    "mode": "allowlist",
+    "unixSockets": [
+      "~/run/docker.sock"
+    ]
+  }
+}

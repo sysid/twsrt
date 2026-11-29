@@ -98,6 +98,12 @@ class ClaudeGenerator:
             _set_path(document, path, deepcopy(value))
         return document, findings
 
+    def render_write_files(self, policy: Policy, config: AppConfig) -> dict[Path, str]:
+        """settings.json with the owned sections merged in (ADR 0010)."""
+        target = config.require_target(TARGET)
+        document = selective_merge(target, json.loads(self.generate(policy, config)))
+        return {target: json.dumps(document, indent=2) + "\n"}
+
     def compatibility_warnings(self, policy: Policy, config: AppConfig) -> list[str]:
         """Hand-denied hosts the merge drops: losing a deny widens egress."""
         target = config.claude_settings_path

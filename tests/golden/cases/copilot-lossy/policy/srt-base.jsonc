@@ -1,0 +1,35 @@
+// migrated from srt/base.jsonc
+{
+  "filesystem": {
+    "read": {
+      "deny": [
+        "**/.twsrt",
+        "~/keys/*.pem",
+        "relative-secret"
+      ]
+    },
+    "write": {
+      "deny": [
+        "/**/*.lock"
+      ],
+      "allow": [
+        ".",
+        ".git",
+        "~/dev"
+      ]
+    }
+  },
+  "network": {
+    "allow": [
+      "api.example.com:443",
+      "*.example.org"
+    ],
+    "deny": [
+      "bad.example.org"
+    ],
+    "localBinding": true,
+    "unixSockets": [
+      "~/run/docker.sock"
+    ]
+  }
+}

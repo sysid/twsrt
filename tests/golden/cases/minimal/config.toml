@@ -1,15 +1,20 @@
-schema_version = 1
+# Migrated from config.toml by twsrt migrate.
+# Review it, then run twsrt with -c pointing here.
+schema_version = 2
+policy_output = "out/policy.json"
 default_profile = "default"
 
-[sources.srt]
-output = "out/srt-settings.json"
-[sources.srt.fragments.base]
-path = "srt/base.jsonc"
+[fragments.read-default]
+path = "policy/read-default.jsonc"
+
+[fragments.srt-base]
+path = "policy/srt-base.jsonc"
 
 [profiles.default]
-srt = ["base"]
+fragments = ["read-default", "srt-base"]
 
 [targets]
+srt_settings = "out/srt-settings.json"
 claude_settings = "targets/claude/settings.json"
-codex_config = "targets/codex/config.toml"
 copilot_settings = "targets/copilot/settings.json"
+codex_config = "targets/codex/config.toml"

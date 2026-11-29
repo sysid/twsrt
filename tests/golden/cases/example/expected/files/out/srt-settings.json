@@ -1,32 +1,20 @@
 {
   "enabled": true,
-  "allowPty": true,
-  "enableWeakerNetworkIsolation": true,
-  "ignoreViolations": {
-    "*": [
-      "/usr/bin"
-    ],
-    "git push": [
-      "/usr/bin/nc"
-    ]
-  },
   "filesystem": {
     "denyRead": [
       "~/cloud/credentials",
       "~/secrets",
       "~/vault/*.key"
     ],
-    "allowRead": [
-      "~/secrets/public"
-    ],
     "denyWrite": [
       "**/generated-lock",
-      "<ROOT>/bash/base.jsonc",
       "<ROOT>/config.toml",
-      "<ROOT>/out/bash-rules.json",
+      "<ROOT>/out/policy.json",
       "<ROOT>/out/srt-settings.json",
-      "<ROOT>/srt/base.jsonc",
-      "<ROOT>/srt/work.jsonc",
+      "<ROOT>/policy/bash-base.jsonc",
+      "<ROOT>/policy/read-default.jsonc",
+      "<ROOT>/policy/srt-base.jsonc",
+      "<ROOT>/policy/srt-work.jsonc",
       "config/hooks",
       "~/cloud/credentials",
       "~/notes.txt",
@@ -38,6 +26,9 @@
       "build",
       "~/dev",
       "~/scratch"
+    ],
+    "allowRead": [
+      "~/secrets/public"
     ]
   },
   "network": {
@@ -59,5 +50,15 @@
       "com.example.helper"
     ],
     "httpProxyPort": 3128
+  },
+  "allowPty": true,
+  "enableWeakerNetworkIsolation": true,
+  "ignoreViolations": {
+    "*": [
+      "/usr/bin"
+    ],
+    "git push": [
+      "/usr/bin/nc"
+    ]
   }
 }

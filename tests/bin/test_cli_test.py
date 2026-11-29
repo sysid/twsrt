@@ -28,9 +28,10 @@ class FakeRunner:
     """Stands in for subprocess.run. Sandboxed commands that mention a blocked
     substring fail with EPERM text; everything else exits 0."""
 
-    # _make_config's policy files are write-denied by every compile and lie
-    # outside every allowWrite root, so real srt blocks their probes.
-    POLICY_FILES = ("/srt.jsonc", "/.srt-settings.json", "/config/twsrt/")
+    # _make_config's policy files (config.toml, the fragment, policy_output and
+    # any srt target) are write-denied by every compile and lie outside every
+    # allowWrite root, so real srt blocks their probes.
+    POLICY_FILES = ("/srt.jsonc", "/config/twsrt/")
 
     def __init__(
         self, blocked: tuple[str, ...] = (), srt_failure: tuple[int, str] | None = None
@@ -38,6 +39,9 @@ class FakeRunner:
         self.blocked = (*self.POLICY_FILES, *blocked)
         self.srt_failure = srt_failure
         self.calls: list[list[str]] = []
+        # The settings document each sandboxed run was given, read while the
+        # (temporary) file still exists.
+        self.settings_seen: list[dict] = []
 
     def __call__(self, argv: list[str], **kwargs) -> subprocess.CompletedProcess:
         self.calls.append(list(argv))
@@ -45,6 +49,9 @@ class FakeRunner:
             return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
         if argv[1] == "--version":
             return subprocess.CompletedProcess(argv, 0, stdout="0.0.75\n", stderr="")
+        self.settings_seen.append(
+            json.loads(Path(argv[argv.index("-s") + 1]).read_text())
+        )
         if self.srt_failure is not None:
             code, stderr = self.srt_failure
             return subprocess.CompletedProcess(argv, code, stdout="", stderr=stderr)
@@ -56,52 +63,45 @@ class FakeRunner:
         return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
 
 
-def _make_config(tmp_path: Path, srt: dict, write_settings: bool = True) -> Path:
-    """Write fragment, config.toml and (optionally) the compiled settings file."""
-    srt_file = tmp_path / "srt.jsonc"
-    srt_file.write_text(json.dumps(srt))
+def _make_config(tmp_path: Path, fragment: dict, targets: str = "") -> Path:
+    """Write the one policy fragment and a schema-2 config.toml selecting it.
+
+    policy_output defaults to config/twsrt/policy.json. *targets* is the body
+    of a [targets] table; without it no target is configured, which `test`
+    does not need (FR-077).
+    """
+    fragment_file = tmp_path / "srt.jsonc"
+    fragment_file.write_text(json.dumps(fragment))
     twsrt_dir = tmp_path / "config" / "twsrt"
     twsrt_dir.mkdir(parents=True)
-    bash_file = twsrt_dir / "bash-rules.jsonc"
-    bash_file.write_text(json.dumps({"deny": [], "ask": []}))
-    settings = tmp_path / ".srt-settings.json"
     config = twsrt_dir / "config.toml"
     config.write_text(
-        "schema_version = 1\n"
+        "schema_version = 2\n"
         'default_profile = "default"\n'
-        "[sources.srt]\n"
-        f'output = "{settings}"\n'
-        "[sources.srt.fragments.base]\n"
-        f'path = "{srt_file}"\n'
-        "[sources.bash]\n"
-        f'output = "{twsrt_dir / "bash-rules.json"}"\n'
-        "[sources.bash.fragments.base]\n"
-        f'path = "{bash_file}"\n'
+        "[fragments.base]\n"
+        f'path = "{fragment_file}"\n'
         "[profiles.default]\n"
-        'srt = ["base"]\n'
-        'bash = ["base"]\n'
+        'fragments = ["base"]\n' + (f"[targets]\n{targets}" if targets else "")
     )
-    if write_settings:
-        # The compiled document, not the fragment verbatim: compilation adds
-        # rules (e.g. denyWrite implied by denyRead), and a stale copy would
-        # trip the drift warning.
-        shown = runner.invoke(app, ["-c", str(config), "show", "srt"])
-        assert shown.exit_code == 0, shown.output
-        settings.write_text(shown.stdout)
-        # Present like after `generate -w`, so its write-deny probe runs.
-        (twsrt_dir / "bash-rules.json").write_text("{}")
+    # Present like after `generate -w`, so its write-deny probe runs.
+    (twsrt_dir / "policy.json").write_text("{}")
     return config
 
 
-def _secret_config(tmp_path: Path, **kwargs) -> tuple[Path, Path]:
+def _secret_config(tmp_path: Path, targets: str = "") -> tuple[Path, Path]:
     secret = tmp_path / "secret.txt"
     secret.write_text("hunter2\n")
-    srt = {
-        "enabled": True,
-        "filesystem": {"denyRead": [str(secret)], "allowWrite": [], "denyWrite": []},
-        "network": {"allowedDomains": [], "deniedDomains": []},
+    fragment = {
+        "filesystem": {"read": {"default": "allow", "deny": [str(secret)]}},
+        "network": {"allow": [], "deny": []},
     }
-    return _make_config(tmp_path, srt, **kwargs), secret
+    return _make_config(tmp_path, fragment, targets), secret
+
+
+def _srt_settings_argument(fake: FakeRunner) -> Path:
+    """The settings file srt was started with (preflight is the first srt run)."""
+    [argv, *_] = [c for c in fake.calls if c[0] == "srt" and "-s" in c]
+    return Path(argv[argv.index("-s") + 1])
 
 
 class TestExitCodes:
@@ -129,17 +129,6 @@ class TestExitCodes:
         assert "FAIL" in result.stdout
         assert str(secret) in result.stdout
         assert "not blocked" in result.stdout
-
-    def test_missing_settings_exits_two(self, tmp_path: Path) -> None:
-        config, _ = _secret_config(tmp_path, write_settings=False)
-
-        with patch(RUN, FakeRunner()) as fake:
-            result = runner.invoke(app, ["-c", str(config), "test"])
-
-        assert result.exit_code == 2
-        assert "Error:" in result.stderr
-        assert ".srt-settings.json" in result.stderr
-        assert fake.calls == []
 
     def test_preflight_failure_exits_two_with_nested_sandbox_hint(
         self, tmp_path: Path
@@ -177,9 +166,9 @@ class TestHumanOutput:
         assert any("read-deny" in line and "PASS" in line for line in lines)
         assert any("net-deny" in line and "PASS" in line for line in lines)
         # read-deny + implied write-deny for the secret, the canary, and the
-        # write-deny of config.toml, both fragments and both outputs.
-        assert "passed=8 failed=0 invalid=0 error=0 skipped=0" in result.stdout
-        assert "srt 0.0.75" in result.stdout
+        # write-deny of config.toml, the fragment and policy_output.
+        assert "passed=6 failed=0 invalid=0 error=0 skipped=0" in result.stdout
+        assert "srt 0.0.75, profile default, 6 probes" in lines
 
     def test_skipped_rules_show_the_reason(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -187,15 +176,12 @@ class TestHumanOutput:
         # No allowWrite: the implied write-deny probe for **/.env falls back to
         # a scratch directory in cwd, which must not be the repository.
         monkeypatch.chdir(tmp_path)
-        config, _ = (
-            _make_config(
-                tmp_path,
-                {
-                    "filesystem": {"denyRead": ["**/.env"]},
-                    "network": {"allowedDomains": [], "deniedDomains": []},
-                },
-            ),
-            None,
+        config = _make_config(
+            tmp_path,
+            {
+                "filesystem": {"read": {"default": "allow", "deny": ["**/.env"]}},
+                "network": {"allow": [], "deny": []},
+            },
         )
         fake = FakeRunner(blocked=("example.com", "/.env"))
 
@@ -244,8 +230,10 @@ class TestHumanOutput:
         config = _make_config(
             tmp_path,
             {
-                "filesystem": {"denyRead": [str(secret), "**/.env"]},
-                "network": {"allowedDomains": [], "deniedDomains": []},
+                "filesystem": {
+                    "read": {"default": "allow", "deny": [str(secret), "**/.env"]}
+                },
+                "network": {"allow": [], "deny": []},
             },
         )
         fake = FakeRunner(blocked=("example.com",))
@@ -267,8 +255,8 @@ class TestHumanOutput:
         )
         assert not any(line.startswith("PASS") for line in summary)
         # The secret and **/.env each fail their implied write-deny probe too;
-        # the five policy files pass theirs.
-        assert summary[-1] == "passed=6 failed=3 invalid=0 error=0 skipped=1"
+        # the three policy files pass theirs.
+        assert summary[-1] == "passed=4 failed=3 invalid=0 error=0 skipped=1"
         # Details (with the command) come before the short summary.
         assert lines.index(f"  command: head -c 1 -- {secret}") < header
 
@@ -282,7 +270,7 @@ class TestHumanOutput:
         assert result.exit_code == 0, result.output
         assert "--- summary ---" not in result.stdout
         assert result.stdout.splitlines()[-1] == (
-            "passed=8 failed=0 invalid=0 error=0 skipped=0"
+            "passed=6 failed=0 invalid=0 error=0 skipped=0"
         )
 
     def test_statuses_are_colored_on_a_terminal(self, tmp_path: Path) -> None:
@@ -315,26 +303,25 @@ class TestHumanOutput:
 
     def test_verbose_shows_the_whole_execution_flow(self, tmp_path: Path) -> None:
         config, secret = _secret_config(tmp_path)
-        settings = tmp_path / ".srt-settings.json"
         fake = FakeRunner(blocked=(str(secret), "example.com"))
 
         with patch(RUN, fake):
             result = runner.invoke(app, ["-v", "-c", str(config), "test", "-k", "read"])
 
         assert result.exit_code == 0, result.output
+        settings = _srt_settings_argument(fake)
         debug = [
             line.removeprefix("Debug: ")
             for line in result.stderr.splitlines()
             if line.startswith("Debug: ")
         ]
-        # Setup: compile, settings check, preflight with copyable argv.
+        # Setup: compile, preflight with copyable argv.
         assert any(line.startswith("Compiled profile") for line in debug)
-        assert any(f"settings {settings}" in line and "match" in line for line in debug)
         assert f"exec: srt -s {settings} -c true" in debug
         assert any(line.startswith("preflight ok: srt 0.0.75") for line in debug)
         # Derivation and filtering.
         assert any("scratch" in line and ".twsrt-test-" in line for line in debug)
-        assert any("keyword 'read' kept 1 of 8 probes" in line for line in debug)
+        assert any("keyword 'read' kept 1 of 6 probes" in line for line in debug)
         # Per probe: control and sandbox argv, exit codes, verdict with duration.
         assert f"exec: sh -c 'head -c 1 -- {secret}'" in debug
         assert f"exec: srt -s {settings} -c 'head -c 1 -- {secret}'" in debug
@@ -374,10 +361,15 @@ class TestJsonOutput:
         assert result.exit_code == 1
         document = json.loads(result.stdout)
         assert document["srt_version"] == "0.0.75"
-        assert document["settings"] == str(tmp_path / ".srt-settings.json")
+        # The rendering srt was given: a temporary file, gone after the run.
+        # The probed settings are a temporary rendering: the report names the
+        # profile it came from, not a file that is gone after the run.
+        assert document["profile"] == "default"
+        assert "settings" not in document
+        assert not _srt_settings_argument(fake).exists()
         assert document["summary"] == {
-            "total": 8,
-            "passed": 6,
+            "total": 6,
+            "passed": 4,
             "failed": 2,
             "invalid": 0,
             "error": 0,
@@ -393,58 +385,86 @@ class TestJsonOutput:
         assert isinstance(failed[0]["duration_ms"], int)
         assert "STATUS" not in result.stdout
 
-    def test_json_keeps_warnings_on_stderr(self, tmp_path: Path) -> None:
+
+class TestRenderedSettings:
+    """`test` probes the profile's srt rendering, never a file on disk (FR-077)."""
+
+    def test_probed_settings_are_the_profiles_rendering(self, tmp_path: Path) -> None:
         config, secret = _secret_config(tmp_path)
-        (tmp_path / "srt.jsonc").write_text(
-            json.dumps(
-                {
-                    "enabled": True,
-                    "filesystem": {"denyRead": [str(secret), "~/.ssh"]},
-                    "network": {"allowedDomains": [], "deniedDomains": []},
-                }
-            )
-        )
-        fake = FakeRunner(blocked=(str(secret), "example.com"))
-
-        with patch(RUN, fake):
-            result = runner.invoke(app, ["-c", str(config), "test", "--json"])
-
-        assert result.exit_code == 0, result.output
-        json.loads(result.stdout)
-        assert "drift" in result.stderr
-
-
-class TestDriftWarning:
-    def test_fragment_change_since_last_write_is_warned(self, tmp_path: Path) -> None:
-        config, secret = _secret_config(tmp_path)
-        (tmp_path / "srt.jsonc").write_text(
-            json.dumps(
-                {
-                    "enabled": True,
-                    "filesystem": {"denyRead": [str(secret), "~/.ssh"]},
-                    "network": {"allowedDomains": [], "deniedDomains": []},
-                }
-            )
-        )
+        shown = runner.invoke(app, ["-c", str(config), "show", "srt"])
+        assert shown.exit_code == 0, shown.output
+        rendering = json.loads(shown.stdout)
         fake = FakeRunner(blocked=(str(secret), "example.com"))
 
         with patch(RUN, fake):
             result = runner.invoke(app, ["-c", str(config), "test"])
 
         assert result.exit_code == 0, result.output
-        assert "Warning:" in result.stderr
-        assert "drift" in result.stderr
-        assert "generate -w" in result.stderr
-
-    def test_no_warning_when_settings_match_fragments(self, tmp_path: Path) -> None:
-        config, secret = _secret_config(tmp_path)
-        fake = FakeRunner(blocked=(str(secret), "example.com"))
-
-        with patch(RUN, fake):
-            result = runner.invoke(app, ["-c", str(config), "test"])
-
-        assert result.exit_code == 0, result.output
+        assert str(secret) in rendering["filesystem"]["denyRead"]
+        # Preflight and every probe run with exactly that rendering.
+        assert len(fake.settings_seen) == 1 + 6
+        assert all(seen == rendering for seen in fake.settings_seen)
         assert "Warning:" not in result.stderr
+
+    def test_unwritten_srt_target_does_not_stop_the_run(self, tmp_path: Path) -> None:
+        # The srt target is configured but `generate -w` never ran.
+        config, secret = _secret_config(
+            tmp_path, targets='srt_settings = "srt-settings.json"\n'
+        )
+        target = tmp_path / "config" / "twsrt" / "srt-settings.json"
+        fake = FakeRunner(blocked=(str(secret), "example.com"))
+
+        with patch(RUN, fake):
+            result = runner.invoke(app, ["-c", str(config), "test"])
+
+        assert result.exit_code == 0, result.output
+        assert not target.exists()
+        assert _srt_settings_argument(fake) != target
+        # The srt target is a policy file too, so it is write-denied; unwritten,
+        # its probe is skipped, not an error.
+        assert any(
+            line.startswith("SKIP") and str(target) in line and "not present" in line
+            for line in result.stdout.splitlines()
+        )
+        assert "passed=6 failed=0 invalid=0 error=0 skipped=1" in result.stdout
+
+    def test_fragment_change_is_probed_without_regenerating(
+        self, tmp_path: Path
+    ) -> None:
+        # The written srt target predates the fragment change: stale, but
+        # `test` neither reads it nor warns about it.
+        config, secret = _secret_config(
+            tmp_path, targets='srt_settings = "srt-settings.json"\n'
+        )
+        target = tmp_path / "config" / "twsrt" / "srt-settings.json"
+        shown = runner.invoke(app, ["-c", str(config), "show", "srt"])
+        assert shown.exit_code == 0, shown.output
+        target.write_text(shown.stdout)
+        added = tmp_path / "added.txt"
+        added.write_text("added\n")
+        (tmp_path / "srt.jsonc").write_text(
+            json.dumps(
+                {
+                    "filesystem": {
+                        "read": {"default": "allow", "deny": [str(secret), str(added)]}
+                    },
+                    "network": {"allow": [], "deny": []},
+                }
+            )
+        )
+        fake = FakeRunner(blocked=(str(secret), str(added), "example.com"))
+
+        with patch(RUN, fake):
+            result = runner.invoke(app, ["-c", str(config), "test"])
+
+        assert result.exit_code == 0, result.output
+        assert any(
+            line.startswith("PASS") and "read-deny" in line and str(added) in line
+            for line in result.stdout.splitlines()
+        )
+        assert "Warning:" not in result.stderr
+        assert "drift" not in result.stderr
+        assert target.read_text() == shown.stdout
 
 
 class TestTableWidths:
@@ -469,15 +489,15 @@ class TestScratchDirectory:
     def test_scratch_dir_is_removed_after_the_run(self, tmp_path: Path) -> None:
         cwd = tmp_path / "project"
         cwd.mkdir()
-        config, _ = (
-            _make_config(
-                tmp_path,
-                {
-                    "filesystem": {"allowWrite": ["."], "denyWrite": ["**/*.pem"]},
-                    "network": {"allowedDomains": [], "deniedDomains": []},
+        config = _make_config(
+            tmp_path,
+            {
+                "filesystem": {
+                    "read": {"default": "allow"},
+                    "write": {"allow": ["."], "deny": ["**/*.pem"]},
                 },
-            ),
-            None,
+                "network": {"allow": [], "deny": []},
+            },
         )
         fake = FakeRunner(blocked=(".pem", "example.com"))
 
@@ -502,10 +522,10 @@ class TestScratchDirectory:
             tmp_path,
             {
                 "filesystem": {
-                    "allowWrite": [".", str(other)],
-                    "denyWrite": [f"{other}/**/.env"],
+                    "read": {"default": "allow"},
+                    "write": {"allow": [".", str(other)], "deny": [f"{other}/**/.env"]},
                 },
-                "network": {"allowedDomains": [], "deniedDomains": []},
+                "network": {"allow": [], "deny": []},
             },
         )
         fake = FakeRunner(blocked=(".env", "example.com"))
@@ -532,14 +552,10 @@ class TestSectionOptions:
             tmp_path,
             {
                 "filesystem": {
-                    "denyRead": [str(secret)],
-                    "allowWrite": [str(tmp_path)],
-                    "denyWrite": ["**/*.pem"],
+                    "read": {"default": "allow", "deny": [str(secret)]},
+                    "write": {"allow": [str(tmp_path)], "deny": ["**/*.pem"]},
                 },
-                "network": {
-                    "allowedDomains": ["pypi.org"],
-                    "deniedDomains": ["evil.example"],
-                },
+                "network": {"allow": ["pypi.org"], "deny": ["evil.example"]},
             },
         )
 

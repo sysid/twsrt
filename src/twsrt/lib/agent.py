@@ -22,6 +22,14 @@ class AgentGenerator(Protocol):
         """Describe lossy or safety-relevant agent translations."""
         ...
 
+    def findings(self, source: Any, config: AppConfig, /) -> list[Any]:
+        """Every non-exact translation, classified (FR-010)."""
+        ...
+
+    def render_write_files(self, source: Any, config: AppConfig, /) -> dict[Path, str]:
+        """Every file -w writes, merged with the target's foreign content."""
+        ...
+
     def diff(self, source: Any, target: Path, config: AppConfig, /) -> DiffResult:
         """Compare generated config against existing target file."""
         ...
@@ -33,8 +41,10 @@ def _build_registry() -> dict[str, AgentGenerator]:
     from twsrt.lib.codex import CodexGenerator
     from twsrt.lib.copilot import CopilotGenerator
     from twsrt.lib.copilot_jetbrains import CopilotJetbrainsGenerator
+    from twsrt.lib.srt import SrtGenerator
 
     return {
+        "srt": SrtGenerator(),
         "claude": ClaudeGenerator(),
         "copilot": CopilotGenerator(),
         "codex": CodexGenerator(),

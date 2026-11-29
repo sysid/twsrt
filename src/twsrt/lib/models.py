@@ -116,6 +116,7 @@ class CompilationResult:
 
 # The [targets] key whose presence configures each agent.
 AGENT_TARGET_KEYS = {
+    "srt": "srt_settings",
     "claude": "claude_settings",
     # Either key configures Copilot: flags-only stays supported (ADR 0009).
     "copilot": "copilot_output or copilot_settings",
@@ -177,6 +178,7 @@ class AppConfig:
     def agent_target(self, agent: str) -> Path | None:
         """The agent's primary target; None means the agent is not configured."""
         return {
+            "srt": self.srt_settings_path,
             "claude": self.claude_settings_path,
             "copilot": self.copilot_output_path or self.copilot_settings_path,
             "codex": self.codex_config_path,

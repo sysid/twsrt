@@ -16,8 +16,10 @@
         "readwritePaths": [],
         "readonlyPaths": [
           "<ROOT>/config.toml",
+          "<ROOT>/out/policy.json",
           "<ROOT>/out/srt-settings.json",
-          "<ROOT>/srt/base.jsonc",
+          "<ROOT>/policy/read-default.jsonc",
+          "<ROOT>/policy/srt-base.jsonc",
           "<ROOT>/targets/copilot/settings.json"
         ],
         "deniedPaths": []
