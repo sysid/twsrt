@@ -178,7 +178,7 @@ def bridge_policy(compiled: Any) -> Any:
 
 # Generators already reading the policy model (plan S08-S11); the rest still
 # take 4.x rules. ponytail: transitional, removed with the bridge in S14/S17.
-POLICY_TARGETS = frozenset({"claude"})
+POLICY_TARGETS = frozenset({"claude", "codex"})
 
 
 def apply_bridge(config: Any, compiled: Any) -> None:

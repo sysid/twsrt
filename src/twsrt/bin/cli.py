@@ -1295,7 +1295,11 @@ def _stage_agent_files(
             staged.update(generator.render_settings(compiled.rules, config))
         elif generator.name == "codex":
             assert isinstance(generator, CodexGenerator)
-            staged.update(generator.render_write_files(compiled.rules, config))
+            staged.update(
+                generator.render_write_files(
+                    _generator_input(generator, compiled, config), config
+                )
+            )
         elif generator.name == "copilot-jetbrains":
             assert isinstance(generator, CopilotJetbrainsGenerator)
             staged.update(generator.render_write_files(compiled.rules, config))
@@ -1385,9 +1389,13 @@ def _print_generator_warnings(
     # Both Copilot generators share build_policy, hence its warnings: print once.
     seen: set[str] = set()
     for generator in generators:
-        warnings = generator.compatibility_warnings(
-            _generator_input(generator, compiled, config), config
-        )
+        source = _generator_input(generator, compiled, config)
+        warnings = generator.compatibility_warnings(source, config)
+        if hasattr(generator, "findings"):
+            # ponytail: findings as plain warnings until FR-017 output (S14).
+            warnings = [
+                f.message for f in generator.findings(source, config)
+            ] + warnings
         log.debug(
             "Compatibility warnings agent=%s count=%d", generator.name, len(warnings)
         )
