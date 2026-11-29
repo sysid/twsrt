@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from twsrt.lib.capabilities import is_experimental, resolve_features
-from twsrt.lib.extensions import entries
+from twsrt.lib.extensions import SRT_TERMINATION_KEYS, entries
 from twsrt.lib.fidelity import Finding, Fidelity
 from twsrt.lib.jsonc import read_json_object
 from twsrt.lib.models import AppConfig, DiffResult
@@ -56,7 +56,7 @@ def translate(policy: Policy, features: frozenset[str]) -> Translation:
                 )
             )
     _credentials(policy, features, document, findings)
-    _apply_extensions(policy, document)
+    _apply_extensions(policy, document, findings)
     return Translation(document, tuple(findings))
 
 
@@ -286,33 +286,29 @@ def _masking_findings(
                 "(SC-005)",
             )
         )
-    if "tls-terminate" in features:
-        termination = derive_termination(policy.network.allow, inject_hosts)
-        document["network"]["tlsTerminate"] = {
-            "excludeDomains": termination.exclude_domains
-        }
-        for wildcard, inject in termination.overlapping_wildcards:
-            findings.append(
-                _finding(
-                    "credential-overlapping-wildcard",
-                    Fidelity.APPROX,
-                    wildcard,
-                    f"{wildcard} overlaps inject host {inject}, so every host under "
-                    f"{wildcard} stays terminated",
-                )
-            )
-        terminated = sorted(inject_hosts)
-    else:
+    if "tls-terminate" not in features:
+        # The loader refuses this (FR-107); srt would refuse the settings.
+        raise ValueError(
+            "srt mask requires tls-terminate: srt refuses masked variables without "
+            "network.tlsTerminate"
+        )
+    termination = derive_termination(policy.network.allow, inject_hosts)
+    document["network"]["tlsTerminate"] = {
+        "excludeDomains": termination.exclude_domains
+    }
+    for wildcard, inject in termination.overlapping_wildcards:
         findings.append(
             _finding(
-                "credential-terminates-all",
+                "credential-overlapping-wildcard",
                 Fidelity.APPROX,
-                "mask",
-                "tls-terminate is not active for srt; the engine terminates TLS for "
-                "every allowed host",
+                wildcard,
+                f"{wildcard} overlaps inject host {inject}, so every host under "
+                f"{wildcard} stays terminated",
             )
         )
-        terminated = rendered_hosts(policy.network.allow)
+    # FR-115: every allowed host that is not excluded is terminated.
+    allowed = {_without_port(host) for host in rendered_hosts(policy.network.allow)}
+    terminated = sorted(allowed - set(termination.exclude_domains))
     findings.append(
         _finding(
             "credential-direct-dial",
@@ -324,8 +320,26 @@ def _masking_findings(
     )
 
 
-def _apply_extensions(policy: Policy, document: dict[str, Any]) -> None:
+def _apply_extensions(
+    policy: Policy, document: dict[str, Any], findings: list[Finding]
+) -> None:
     for path, value in entries("srt", policy.extensions.get("srt", {})).items():
+        if path in SRT_TERMINATION_KEYS:
+            termination = document["network"].get("tlsTerminate")
+            if termination is None:
+                # A tlsTerminate object alone would terminate every host (FR-038).
+                findings.append(
+                    _finding(
+                        "extension-skipped",
+                        Fidelity.LOSSY_SAFE,
+                        path,
+                        "termination CA settings apply only while twsrt renders TLS "
+                        "termination (masked variables with tls-terminate); not emitted",
+                    )
+                )
+            else:
+                termination[path.rsplit(".", 1)[1]] = deepcopy(value)
+            continue
         *parents, key = path.split(".")
         node = document
         for parent in parents:

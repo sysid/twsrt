@@ -83,7 +83,7 @@ OWNED: dict[str, dict[str, str]] = {
         "network.allowLocalBinding": "network",
         "network.allowUnixSockets": "network",
         "network.allowAllUnixSockets": "network",
-        "network.tlsTerminate": "credentials",
+        "network.tlsTerminate.excludeDomains": "credentials",
         "filesystem.denyRead": "filesystem",
         "filesystem.denyWrite": "filesystem",
         "filesystem.allowWrite": "filesystem",
@@ -136,10 +136,21 @@ def _srt_allowlist() -> frozenset[str]:
     return frozenset(entries)
 
 
+# srt's termination CA settings (FR-038); excludeDomains stays derived. They
+# take effect only with rendered termination: a tlsTerminate object alone
+# would terminate every host.
+SRT_TERMINATION_KEYS = frozenset(
+    {
+        "network.tlsTerminate.caCertPath",
+        "network.tlsTerminate.caKeyPath",
+        "network.tlsTerminate.extraCaCertPaths",
+    }
+)
+
 ALLOWLISTS: dict[str, frozenset[str]] = {
     # filesystem.allowRead is additive: the srt target renders read.allow plus
     # this list, which keeps 4.x behaviour for migrated srt-only grants.
-    "srt": _srt_allowlist(),
+    "srt": (_srt_allowlist() - {"network.tlsTerminate"}) | SRT_TERMINATION_KEYS,
     # The 4.x pass-through keys without a core concept.
     "claude": frozenset(
         {

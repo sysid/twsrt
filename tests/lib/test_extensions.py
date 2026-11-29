@@ -17,6 +17,18 @@ class TestAllowlisted:
             ("srt", {"allowPty": True, "ignoreViolations": {"*": ["/usr/bin"]}}),
             ("srt", {"network": {"allowMachLookup": ["com.x"], "httpProxyPort": 3128}}),
             ("srt", {"filesystem": {"allowRead": ["~/public"]}}),
+            (
+                "srt",
+                {
+                    "network": {
+                        "tlsTerminate": {
+                            "caCertPath": "/c.pem",
+                            "caKeyPath": "/c.key",
+                            "extraCaCertPaths": ["/x.pem"],
+                        }
+                    }
+                },
+            ),
             ("claude", {"sandbox": {"network": {"allowMachLookup": ["com.x"]}}}),
             ("claude", {"sandbox": {"enableWeakerNestedSandbox": True}}),
             ("codex", {}),
@@ -40,7 +52,11 @@ class TestRejected:
             ("claude", {"sandbox": {"credentials": {}}}, "credentials"),
             ("claude", {"permissions": {"allow": ["Bash(*)"]}}, "commands"),
             ("srt", {"network": {"allowedDomains": ["x"]}}, "network"),
-            ("srt", {"network": {"tlsTerminate": {}}}, "credentials"),
+            (
+                "srt",
+                {"network": {"tlsTerminate": {"excludeDomains": ["x"]}}},
+                "credentials",
+            ),
             ("srt", {"filesystem": {"denyRead": ["~/x"]}}, "filesystem"),
             ("srt", {"credentials": {}}, "credentials"),
             ("srt", {"enabled": False}, "posture"),

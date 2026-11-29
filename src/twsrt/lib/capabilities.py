@@ -24,6 +24,9 @@ _SUPPORTED: dict[str, frozenset[str]] = {
 _DEFAULTS: dict[str, frozenset[str]] = {
     target: frozenset({"deny"}) & supported for target, supported in _SUPPORTED.items()
 }
+# Features a cell needs alongside it. srt 0.0.83 refuses masked variables
+# without network.tlsTerminate (sandbox-config.js, design D-4, FR-107).
+_REQUIRES: dict[tuple[str, str], str] = {("srt", "mask"): "tls-terminate"}
 # Cells whose injection is unproven until their success criterion passes
 # (SC-005 srt, SC-006 Copilot): selectable, reported as approx (FR-106).
 _EXPERIMENTAL: frozenset[tuple[str, str]] = frozenset(
@@ -48,6 +51,13 @@ def resolve_features(target: str, selected: Iterable[str] | None) -> frozenset[s
             f"credential_features.{target}: {', '.join(unsupported)} not supported; "
             f"{target} supports: {listed}"
         )
+    for (cell_target, feature), needed in _REQUIRES.items():
+        if cell_target == target and feature in features and needed not in features:
+            raise ValueError(
+                f"credential_features.{target}: {feature} requires {needed} "
+                f"({target} refuses masked variables without TLS termination); "
+                f'select ["deny", "mask", "tls-terminate"]'
+            )
     if "tls-terminate" in features and "mask" not in features:
         raise ValueError(
             f"credential_features.{target}: tls-terminate requires mask (nothing to scope)"

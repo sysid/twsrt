@@ -33,7 +33,10 @@ corporate network.
    generation unless accepted.
 4. **Termination is derived, never written** (MD14): with `tls-terminate`, twsrt emits
    `excludeDomains` = every allowed host overlapping no inject host. No schema or extension key
-   sets `tlsTerminate`.
+   sets `excludeDomains`; `extensions.srt` may supply only the CA settings (`caCertPath`,
+   `caKeyPath`, `extraCaCertPaths`), merged in while termination is rendered. srt 0.0.83
+   refuses masked variables without `network.tlsTerminate`, so srt `mask` requires
+   `tls-terminate` (design revision 8).
 5. **Ownership** (MD15): Claude owns `sandbox.credentials.envVars` and, under (4),
    `sandbox.network.tlsTerminate`; Copilot denies via `--secret-env-vars` and masks via
    `sandbox.credentials.envVars`, never both for one variable; Codex owns the set of `"exclude"`

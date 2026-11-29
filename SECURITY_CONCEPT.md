@@ -497,7 +497,7 @@ the limits are:
 | Removal acts on the environment only | A secret also stored in a file (`~/.netrc`, a token cache) stays readable | Put such files in `filesystem.read.deny` |
 | Body read-back at inject hosts (U12) | With `mask`, srt substitutes the real value in request bodies too: an agent can post the placeholder to a host that stores content (Jira, Confluence) and read the real value back | Mask only read-only tokens at such hosts; prefer `deny` |
 | Confused deputy | The proxy injects the real value for any request to an inject host, whatever the agent sends | Keep inject hosts narrow (exact hosts, not wildcards); a wildcard overlapping an inject host is reported |
-| TLS termination | Terminated hosts are dialed directly, bypassing `HTTPS_PROXY`; without `tls-terminate` srt and Claude terminate every allowed host | Select `tls-terminate` where supported; reported as findings |
+| TLS termination | Terminated hosts are dialed directly, bypassing `HTTPS_PROXY`; without `tls-terminate` Claude terminates every allowed host, and srt refuses masking altogether (so twsrt requires `tls-terminate` for srt `mask`) | Select `tls-terminate` where supported; reported as findings |
 | Unproven substitution | srt and Copilot `mask` are experimental until verified on the corporate network (SC-005, SC-006) | `approx` finding on every run; `deny` is the default |
 | JetBrains | Cannot remove or mask variables | Each declared variable is `lossy-unsafe` and must be accepted |
 | Keychain and credential helpers | Secrets reachable through the OS keychain or git/gh helpers are outside `credentials` | Copilot `keychainAccess` is fixed off; srt and Claude rely on their own keychain posture |
