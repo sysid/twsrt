@@ -11,7 +11,6 @@ from pathlib import Path
 
 import pytest
 
-from twsrt.lib.models import SrtResult
 from twsrt.lib.probe import (
     Expect,
     Probe,
@@ -24,15 +23,13 @@ from twsrt.lib.probe import (
     run_probe,
     scratch_root,
 )
-from twsrt.lib.legacy.sources import parse_srt_document
 
 SETTINGS = Path("/settings/.srt-settings.json")
 
 
-def _srt(filesystem: dict | None = None, network: dict | None = None) -> SrtResult:
-    return parse_srt_document(
-        {"filesystem": filesystem or {}, "network": network or {}}
-    )
+def _srt(filesystem: dict | None = None, network: dict | None = None) -> dict:
+    """An srt rendering: probes derive from the document srt reads (MD16)."""
+    return {"filesystem": filesystem or {}, "network": network or {}}
 
 
 def _by_kind(probes: list[Probe], kind: str) -> list[Probe]:

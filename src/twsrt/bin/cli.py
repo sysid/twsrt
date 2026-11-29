@@ -856,6 +856,11 @@ def test_command(
     denied_domains: bool = typer.Option(
         False, "--deniedDomains", help="Probe deniedDomains"
     ),
+    credentials: bool = typer.Option(
+        False,
+        "--credentials",
+        help="Probe credentials.envVars (removed or masked inside the sandbox)",
+    ),
 ) -> None:
     """Prove the profile's srt rendering is enforced by probing the sandbox.
 
@@ -880,7 +885,7 @@ def test_command(
             rendering = SrtGenerator().render(compiled.policy, config).document
             settings = Path(settings_dir) / "srt-settings.json"
             settings.write_text(json.dumps(rendering, indent=2) + "\n")
-            srt = _srt_rules(rendering)
+            srt = rendering
             version = preflight(settings)
         except (OSError, ValueError, ProbeError) as exc:
             log.debug("Test setup failed", exc_info=True)
@@ -921,6 +926,7 @@ def test_command(
                         allow_write,
                         allowed_domains,
                         denied_domains,
+                        credentials,
                     ),
                 )
                 if wanted
@@ -1170,17 +1176,6 @@ def _compile(
     compiled = compile_policy(name, loaded, extra)
     log.debug("Compiled profile %r: fragments=%d", name, len(fragments))
     return config, compiled
-
-
-def _srt_rules(rendering: dict):
-    """The srt rendering as the probe module's input.
-
-    ponytail: probes still read 4.x rules; they derive from the rendering
-    itself in plan S15, which removes this bridge.
-    """
-    from twsrt.lib.legacy.sources import parse_srt_document
-
-    return parse_srt_document(rendering)
 
 
 def _select_generators(agent: str, config: AppConfig) -> list:

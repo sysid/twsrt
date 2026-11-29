@@ -34,7 +34,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from twsrt.bin.cli import _compile, _srt_rules, app
+from twsrt.bin.cli import _compile, app
 from twsrt.lib.probe import derive_probes, scratch_root
 from twsrt.lib.srt import SrtGenerator
 
@@ -104,8 +104,9 @@ def _probe_record(probe: object, root: Path) -> dict:
 def _probes(config_file: Path, profile: str, root: Path, home: Path) -> list[dict]:
     config, compiled = _compile(config_file, profile)
     rendering = SrtGenerator().render(compiled.policy, config).document
-    srt = _srt_rules(rendering)
-    probes = derive_probes(srt, root, home, scratch_root(srt, root, home))
+    probes = derive_probes(
+        rendering, root, home, scratch_root(rendering, root, home), environ={}
+    )
     return [_probe_record(probe, root) for probe in probes]
 
 
