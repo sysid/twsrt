@@ -5,6 +5,8 @@ FR-010 (finding shape), FR-012 (unaccepted lossy-unsafe refuses), FR-013
 entry format), FR-014 support (unused accept entries).
 """
 
+from pathlib import Path
+
 import pytest
 
 from twsrt.lib.fidelity import CODES, AcceptList, Fidelity, Finding, partition
@@ -107,3 +109,13 @@ class TestPartition:
 
 def test_every_code_has_a_description() -> None:
     assert all(isinstance(text, str) and text for text in CODES.values())
+
+
+def test_every_registered_code_is_emitted_by_some_generator() -> None:
+    """A registered but never emitted code documents a finding users never see."""
+    lib = Path(__file__).parent.parent.parent / "src" / "twsrt" / "lib"
+    sources = "".join(
+        path.read_text() for path in lib.glob("*.py") if path.name != "fidelity.py"
+    )
+    unused = [code for code in CODES if f'"{code}"' not in sources]
+    assert unused == []

@@ -28,7 +28,7 @@ class Fidelity(Enum):
 CODES: dict[str, str] = {
     # filesystem
     "read-default-grants-only": "read.default allow: the target reads only its default grants",
-    "read-default-roots": "read.default deny emulated by denying home/volume roots",
+    "read-default-roots": "read.default deny emulated by denying ~ and reopening the launch directory",
     "read-default-workdir": "read.default deny emulated by blocking reads outside working directories",
     "path-glob-snapshot": "a bounded glob was expanded to the paths existing now",
     "path-glob-dropped": "a glob the target cannot express was dropped",
@@ -63,14 +63,12 @@ CODES: dict[str, str] = {
     "credential-injection-unproven": "injection is unproven for this target (experimental)",
     "credential-overlapping-wildcard": "an allowed wildcard covering an inject host stays terminated",
     "credential-direct-dial": "terminated hosts are dialed directly, bypassing HTTPS_PROXY",
-    "credential-hand-set-dropped": "masking set by hand in the target was replaced",
     # extensions and posture
     "extension-skipped": "a vendor extension key has no counterpart in this target",
     "posture-unconfined-tools": "in-process tools, MCP servers or hooks are not OS-confined",
     "posture-software-checks": "in-process tools are checked in software only",
     "posture-fail-open": "fail-closed is not expressible in user scope",
     "posture-silent-deactivation": "another config layer can silently deactivate the profile",
-    "srt-key-skipped": "an srt-only setting has no counterpart in this target",
 }
 
 
