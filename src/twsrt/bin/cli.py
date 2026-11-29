@@ -645,11 +645,13 @@ def generate(
     )
     _print_generator_warnings(generators, policy, config)
     if refused:
+        count = sum(len(findings) for findings in refused.values())
         _error(
-            f"{refused} lossy-unsafe finding{'' if refused == 1 else 's'} not "
-            "accepted; nothing written. Fix the policy, or accept each with the "
-            "[fidelity.accept] entry named above"
+            f"{count} lossy-unsafe finding{'' if count == 1 else 's'} not "
+            "accepted; nothing written. Fix the policy, or accept them in "
+            "config.toml:"
         )
+        typer.echo(_accept_suggestion(refused), err=True)
         raise typer.Exit(1)
 
     if write and twsrt_dir is not None:
@@ -1329,12 +1331,15 @@ _CLASS_STYLES = {
 }
 
 
-def _report_findings(generators: list, policy, config: AppConfig, full: bool) -> int:
-    """Print translation findings (FR-017); return the refused count (FR-012).
+def _report_findings(
+    generators: list, policy, config: AppConfig, full: bool
+) -> dict[str, list]:
+    """Print translation findings (FR-017); return the refused ones per target
+    (FR-012).
 
     full: every finding grouped by target (preview, --findings); otherwise one
-    summary line per target. Refused findings are always printed in full,
-    with the accept entry that would accept them.
+    summary line per target, followed by its refused findings, which are
+    always listed.
     """
     from rich.console import Console
     from rich.text import Text
@@ -1344,23 +1349,16 @@ def _report_findings(generators: list, policy, config: AppConfig, full: bool) ->
     console = Console(
         stderr=True, color_system=None if "NO_COLOR" in os.environ else "auto"
     )
-    refused_total = 0
+    refused_by_target: dict[str, list] = {}
     for generator in generators:
         findings = generator.findings(policy, config)
         refused, accepted, _ = partition(findings, config.accept)
-        refused_total += len(refused)
+        if refused:
+            refused_by_target[generator.name] = refused
         if full:
             if findings:
                 console.print(Text(f"{generator.name}:", style="bold"), soft_wrap=True)
-            for finding in findings:
-                label = finding.fidelity.value
-                if finding in accepted:
-                    label += " (accepted)"
-                line = Text("  ")
-                line.append(f"{label:<24}", style=_CLASS_STYLES[finding.fidelity.value])
-                line.append(f"{finding.code}  ", style="dim")
-                line.append(f"{finding.rule}: {finding.message}")
-                console.print(line, soft_wrap=True)
+            listed = findings
         else:
             counts: dict[str, int] = {}
             for finding in findings:
@@ -1372,13 +1370,57 @@ def _report_findings(generators: list, policy, config: AppConfig, full: bool) ->
             console.print(
                 Text(f"{generator.name}: {summary or 'exact'}"), soft_wrap=True
             )
-        for finding in refused:
-            _error(
-                f"{generator.name}: lossy-unsafe {finding.code} {finding.rule}: "
-                f"{finding.message}. Accept with [fidelity.accept] "
-                f'{generator.name} = ["{finding.accept_entry}"]'
+            listed = refused
+        labels = [
+            finding.fidelity.value + (" (accepted)" if finding in accepted else "")
+            for finding in listed
+        ]
+        # Widths from this target's own rows keep the rule column aligned.
+        label_width = max((len(label) for label in labels), default=0) + 2
+        code_width = max((len(finding.code) for finding in listed), default=0) + 2
+        for finding, label in zip(listed, labels):
+            line = Text("  ")
+            line.append(
+                f"{label:<{label_width}}", style=_CLASS_STYLES[finding.fidelity.value]
             )
-    return refused_total
+            line.append(f"{finding.code:<{code_width}}", style="dim")
+            line.append(f"{finding.rule}: {finding.message}")
+            console.print(line, soft_wrap=True)
+    return refused_by_target
+
+
+def _accept_suggestion(refused_by_target: dict[str, list]) -> str:
+    """The `[fidelity.accept]` block that would accept every refused finding.
+
+    A code refused for one rule is suggested as `code:rule`; one refused for
+    several rules as `code:*`, which keeps a refusal of 125 rules readable but
+    also accepts that code's future rules, so the block says so.
+    """
+    lines = ["[fidelity.accept]"]
+    code_wide = False
+    for target, refused in refused_by_target.items():
+        rules: dict[str, set[str]] = {}
+        for finding in refused:
+            rules.setdefault(finding.code, set()).add(finding.rule)
+        entries = [
+            (f'"{code}:{next(iter(names))}"', "")
+            if len(names) == 1
+            else (f'"{code}:*"', f"  # {len(names)} rules")
+            for code, names in rules.items()
+        ]
+        code_wide = code_wide or any(comment for _, comment in entries)
+        if len(entries) == 1 and not entries[0][1]:
+            lines.append(f"{target} = [{entries[0][0]}]")
+        else:
+            lines.append(f"{target} = [")
+            lines += [f"  {entry},{comment}" for entry, comment in entries]
+            lines.append("]")
+    if code_wide:
+        lines.append(
+            "# code:* also accepts future findings of that code; list the rules "
+            "one by one to decide each"
+        )
+    return "\n".join(lines)
 
 
 _TAB_PER_FILE_EDITORS = frozenset({"vim", "nvim", "gvim", "mvim"})

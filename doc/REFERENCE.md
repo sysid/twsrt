@@ -105,7 +105,10 @@ Targets: `srt`, `claude`, `codex`, `copilot`, `copilot-jetbrains`, `all` (defaul
 without its `[targets]` key is skipped with an `Info:` note and exit `0`, whether named or
 reached through `all`; with no target configured, `generate -w` writes only the compiled policy.
 A target with an unaccepted `lossy-unsafe` finding fails the run with exit `1` before anything
-is written; the error names the `[fidelity.accept]` entry that would accept it.
+is written. Each refused rule is listed (with `-w` below its target's summary line), then one
+`[fidelity.accept]` block that would accept them all: `code:rule` where a code refuses one rule,
+`code:*` with the rule count where it refuses several. Paste only the entries you agree with;
+`code:*` also accepts that code's future rules.
 
 **`generate --project`** writes profile P (default `default_profile`) to
 `./.twsrt/P/` of the current directory and touches no global file:

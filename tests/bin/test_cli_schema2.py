@@ -7,6 +7,8 @@ FR-077 (srt is a normal target).
 """
 
 import json
+import re
+import tomllib
 from pathlib import Path
 
 from typer.testing import CliRunner
@@ -83,7 +85,7 @@ class TestRefusal:
         result = run(make_config(tmp_path, targets=COPILOT), "generate")
 
         assert result.exit_code == 1
-        assert "lossy-unsafe local-binding-widened" in result.stderr
+        assert re.search(r"lossy-unsafe +local-binding-widened", result.stderr)
 
     def test_an_accepted_finding_is_written_and_reported_as_accepted(
         self, tmp_path: Path
@@ -104,6 +106,63 @@ class TestRefusal:
         result = run(make_config(tmp_path, accept=accept, targets=COPILOT), "generate")
 
         assert result.exit_code == 0, result.output
+
+    def test_refusal_suggests_one_accept_block_grouped_by_code(
+        self, tmp_path: Path
+    ) -> None:
+        """Many refused rules end in one Error and one pasteable block, not one
+        Error per rule: a code with several rules is suggested code-wide."""
+        config = make_config(tmp_path, targets=COPILOT)
+        (tmp_path / "policy/base.jsonc").write_text(
+            POLICY.replace(
+                '"commands"',
+                '"credentials": {"envVars": {"A_TOKEN": {"mode": "deny"},'
+                ' "B_TOKEN": {"mode": "deny"}}},\n  "commands"',
+            )
+        )
+        config.write_text(
+            config.read_text() + "\n[credential_features]\nsrt = []\ncopilot = []\n"
+        )
+
+        result = run(config, "generate")
+
+        assert result.exit_code == 1
+        errors = [line for line in result.stderr.splitlines() if "Error:" in line]
+        assert len(errors) == 1
+        assert "5 lossy-unsafe findings not accepted" in errors[0]
+        block = result.stderr[result.stderr.index("[fidelity.accept]") :]
+        assert tomllib.loads(block) == {
+            "fidelity": {
+                "accept": {
+                    "srt": ["credential-visible:*"],
+                    "copilot": [
+                        "local-binding-widened:network.localBinding",
+                        "credential-visible:*",
+                    ],
+                }
+            }
+        }
+        assert '"credential-visible:*",  # 2 rules' in block
+        assert "also accepts future findings" in block
+
+    def test_a_target_refused_for_one_rule_gets_a_one_line_entry(
+        self, tmp_path: Path
+    ) -> None:
+        result = run(make_config(tmp_path, targets=COPILOT), "generate")
+
+        assert result.exit_code == 1
+        assert result.stderr.endswith(
+            '[fidelity.accept]\ncopilot = ["local-binding-widened:network.localBinding"]\n'
+        )
+
+    def test_write_lists_each_refused_rule_under_the_summary(
+        self, tmp_path: Path
+    ) -> None:
+        """-w prints summaries only, but a refusal must still name its rules."""
+        result = run(make_config(tmp_path, targets=COPILOT), "generate", "-w")
+
+        assert result.exit_code == 1
+        assert "local-binding-widened  network.localBinding:" in result.stderr
 
 
 class TestFindingOutput:
@@ -128,6 +187,22 @@ class TestFindingOutput:
         ]
         assert len(summary) == 1
         assert "approx" in summary[0] and "unsupported" in summary[0]
+
+    def test_finding_columns_align_whatever_the_label_and_code_length(
+        self, tmp_path: Path
+    ) -> None:
+        """The rule column starts at one offset per target, also next to the
+        longest label `lossy-unsafe (accepted)`."""
+        config = make_config(tmp_path, accept=ACCEPT_LOCAL_BINDING, targets=COPILOT)
+
+        result = run(config, "generate", "copilot")
+
+        assert result.exit_code == 0, result.output
+        lines = [line for line in result.stderr.splitlines() if line.startswith("  ")]
+        columns = [re.match(r"  (.+?)\s{2,}(\S+)\s{2,}(?=\S)", line) for line in lines]
+        assert len(lines) > 1 and all(columns), lines
+        assert "lossy-unsafe (accepted)" in result.stderr
+        assert len({column.end() for column in columns if column}) == 1, lines
 
     def test_findings_flag_lists_everything_with_write(self, tmp_path: Path) -> None:
         result = run(make_config(tmp_path), "generate", "-w", "--findings")
