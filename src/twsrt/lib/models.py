@@ -81,7 +81,10 @@ class Profile:
 
     name: str
     extends: list[str] = field(default_factory=list)
+    # 4.x: fragment names per source kind (legacy loader only).
     selections: dict[str, list[str]] = field(default_factory=dict)
+    # Schema 2: fragment names of the one common schema (FR-070).
+    fragments: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -123,7 +126,16 @@ AGENT_TARGET_KEYS = {
 
 @dataclass
 class AppConfig:
+    # 4.x only (legacy loader): source kinds with their outputs and fragments.
     sources: dict[str, CanonicalSource] = field(default_factory=dict)
+    # Schema 2: named fragments of the common schema (FR-070).
+    fragments: dict[str, SourceFragment] = field(default_factory=dict)
+    # Schema 2: the compiled policy written on every -w (FR-072).
+    policy_output_path: Path | None = None
+    # Schema 2: the srt target (FR-077); None = srt not configured.
+    srt_settings_path: Path | None = None
+    # Schema 2: [fidelity.accept] (U3).
+    accept: Any = None
     # config.toml and every [sources] path as deny rules (absolute or ~/…),
     # captured at load: write-denied in every compile so an agent cannot
     # loosen the policy it runs under.
