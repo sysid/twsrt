@@ -409,8 +409,9 @@ twsrt -c ~/.config/twsrt5/config.toml generate          # preview: findings and 
 2. The first `generate` names every `lossy-unsafe` translation 4.x made silently. Add the ones
    you accept to `[fidelity.accept]`.
 3. Compare the preview with the 4.x files. Expected differences: the policy-file paths, the
-   credential `deny` defaults (a 4.x `mask` entry becomes `deny` for srt until you select
-   `mask` under `[credential_features]`) and Codex `shell_environment_policy.filters`.
+   credential `deny` defaults (a 4.x `mask` entry becomes `deny` for srt until you set
+   `srt = ["deny", "mask", "tls-terminate"]` under `[credential_features]`) and Codex
+   `shell_environment_policy.filters`.
 4. Point your launchers at the new config (`-c`), or move the directory into place.
 
 Rollback: `uv tool install 'twsrt==4.0.*'` and keep using the old config directory, which
