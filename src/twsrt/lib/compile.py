@@ -54,6 +54,14 @@ _OPPOSING = (
 Loaded = list[tuple[SourceFragment, dict[str, Any]]]
 
 
+class MissingReadDefault(ValueError):
+    """The composed profile states no filesystem.read.default (FR-024).
+
+    Its own type, because a mixin profile meant only for `extends` may
+    legitimately lack it: doctor reports that as incomplete, not broken.
+    """
+
+
 @dataclass(frozen=True)
 class CompiledPolicy:
     profile_name: str
@@ -84,7 +92,7 @@ def compile_policy(
     document = compose_documents(profile_name, "policy", fragments, _SET_PATHS)
     read = document.get("filesystem", {}).get("read", {})
     if "default" not in read:
-        raise ValueError(
+        raise MissingReadDefault(
             f"profile {profile_name!r}: filesystem.read.default is required "
             "(allow or deny) in one of its fragments"
         )

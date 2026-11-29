@@ -1716,21 +1716,7 @@ class TestUnconfiguredAgents:
         assert "Info:" not in result.stderr
 
     def test_doctor_runs_without_a_claude_target(self, tmp_path: Path) -> None:
-        # ponytail: doctor still reads the 4.x configuration until plan slice
-        # S16 ports it to schema 2; then this fixture becomes
-        # _make_config_for_agents(tmp_path) like its neighbours.
-        (tmp_path / "srt.jsonc").write_text("{}")
-        config = tmp_path / "config.toml"
-        config.write_text(
-            "schema_version = 1\n"
-            'default_profile = "default"\n'
-            "[sources.srt]\n"
-            'output = "srt-settings.json"\n'
-            "[sources.srt.fragments.base]\n"
-            'path = "srt.jsonc"\n'
-            "[profiles.default]\n"
-            'srt = ["base"]\n'
-        )
+        config = _make_config_for_agents(tmp_path)
 
         result = runner.invoke(app, ["-c", str(config), "doctor"])
 

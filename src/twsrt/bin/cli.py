@@ -445,7 +445,7 @@ def doctor(
     The summary counts every level, shown or not. Exit 1 on any error.
     Writes nothing; drift is `diff`, enforcement `test`.
     """
-    from twsrt.lib.legacy.config import load_config
+    from twsrt.lib.config import load_config
     from twsrt.lib.doctor import diagnose
 
     config_path: Path = ctx.obj["config_path"]
