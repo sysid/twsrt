@@ -29,6 +29,7 @@ CODES: dict[str, str] = {
     # filesystem
     "read-default-grants-only": "read.default allow: the target reads only its default grants",
     "read-default-roots": "read.default deny emulated by denying home/volume roots",
+    "read-default-workdir": "read.default deny emulated by blocking reads outside working directories",
     "path-glob-snapshot": "a bounded glob was expanded to the paths existing now",
     "path-glob-dropped": "a glob the target cannot express was dropped",
     "path-relative-dropped": "a cwd-relative path the target cannot anchor was dropped",

@@ -115,24 +115,7 @@ def test_a_profile_generate_refuses_is_an_error_for_each_refusing_agent(
     ]
     assert "claude: " in findings[0].message
     assert "codex: " in findings[1].message
-    assert all("sandbox is disabled" in finding.message for finding in findings)
-
-
-def test_a_disabled_sandbox_is_fine_where_no_configured_agent_refuses_it(
-    tmp_path: Path,
-) -> None:
-    """Flags-only Copilot runs under srt, which has no `enabled` key."""
-    config = write_config(
-        tmp_path,
-        srt={"off": '{"enabled": false}'},
-        bash={"base": BASH_BASE},
-        profiles=(
-            '[profiles.default]\nsrt = ["off"]\nbash = ["base"]\n\n'
-            '[targets]\ncopilot_output = "flags.txt"\n'
-        ),
-    )
-
-    assert run(config) == []
+    assert all("unsandboxed" in finding.message for finding in findings)
 
 
 def test_unparseable_fragment_is_an_error_even_when_unused(tmp_path: Path) -> None:

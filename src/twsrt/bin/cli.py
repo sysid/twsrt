@@ -668,7 +668,9 @@ def generate(
             write,
         )
         rendered = {
-            generator.name: generator.generate(compiled.rules, config)
+            generator.name: generator.generate(
+                _generator_input(generator, compiled, config), config
+            )
             for generator in generators
         }
         # Staged in both modes: the preview hits every error -w would.
@@ -815,7 +817,9 @@ def diff(
             _error(f"Target file not found for codex: {config.codex_rules_path}")
             raise typer.Exit(2)
         try:
-            result = generator.diff(compiled.rules, target, config)
+            result = generator.diff(
+                _generator_input(generator, compiled, config), target, config
+            )
         except ValueError as exc:
             log.debug("Diff for agent %s failed", generator.name, exc_info=True)
             _error(str(exc))
@@ -1214,22 +1218,18 @@ def _compile(
     config.network_config = srt.network_config
     config.filesystem_config = srt.filesystem_config
     config.sandbox_config = srt.sandbox_config
-    from twsrt.lib.legacy.convert import bridge_features, bridge_policy
-
-    config.policy = bridge_policy(compiled)
-    config.credential_features = bridge_features(config.policy.credentials)
-    # The srt file is rendered from the policy model (plan S08); its findings
+    # The srt file is rendered from the policy model (plan S08); findings
     # reach the output with the schema-2 CLI (S14).
-    from twsrt.lib.srt import translate as translate_srt
+    from twsrt.lib.legacy.convert import apply_bridge
 
-    srt_document = compiled.documents["srt"]
-    compiled.documents["srt"] = replace(
-        srt_document,
-        document=translate_srt(
-            config.policy, config.credential_features["srt"]
-        ).document,
-    )
+    apply_bridge(config, compiled)
     return config, compiled
+
+
+def _generator_input(generator, compiled: CompilationResult, config: AppConfig):
+    from twsrt.lib.legacy.convert import generator_input
+
+    return generator_input(generator.name, compiled, config)
 
 
 def _select_generators(agent: str, config: AppConfig) -> list:
@@ -1385,7 +1385,9 @@ def _print_generator_warnings(
     # Both Copilot generators share build_policy, hence its warnings: print once.
     seen: set[str] = set()
     for generator in generators:
-        warnings = generator.compatibility_warnings(compiled.rules, config)
+        warnings = generator.compatibility_warnings(
+            _generator_input(generator, compiled, config), config
+        )
         log.debug(
             "Compatibility warnings agent=%s count=%d", generator.name, len(warnings)
         )
