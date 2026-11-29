@@ -76,10 +76,17 @@ class TestComposition:
         assert "f1.jsonc" in str(error.value) and "f2.jsonc" in str(error.value)
 
     def test_extensions_compose_like_everything_else(self) -> None:
-        a = {"extensions": {"claude": {"sandbox": {"x": [1]}}}}
-        b = {"extensions": {"claude": {"sandbox": {"y": True}}}}
+        a = {"extensions": {"claude": {"sandbox": {"ignoreViolations": {"*": ["/x"]}}}}}
+        b = {"extensions": {"claude": {"sandbox": {"enableWeakerNestedSandbox": True}}}}
         policy = _compile(BASE, a, b).policy
-        assert policy.extensions == {"claude": {"sandbox": {"x": [1], "y": True}}}
+        assert policy.extensions == {
+            "claude": {
+                "sandbox": {
+                    "ignoreViolations": {"*": ["/x"]},
+                    "enableWeakerNestedSandbox": True,
+                }
+            }
+        }
 
     def test_an_invalid_fragment_fails_with_its_path(self) -> None:
         with pytest.raises(ValueError, match="f1.jsonc"):

@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from twsrt.lib.extensions import validate_extension
 from twsrt.lib.policy import (
     COMMAND_ACTIONS,
     CREDENTIAL_MODES,
@@ -157,3 +158,7 @@ class _Validator:
         for vendor, block in section.items():
             if not isinstance(block, dict):
                 self.fail(f"{pointer}/{vendor}", "must be an object")
+            try:
+                validate_extension(vendor, block, f"{pointer}/{vendor}")
+            except ValueError as error:
+                raise ValueError(f"{self.source}: {error}") from None
