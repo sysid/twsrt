@@ -1,14 +1,15 @@
 {
+  "enabled": true,
   "filesystem": {
-    "allowWrite": [
-      "."
-    ],
+    "denyRead": [],
     "denyWrite": [
       "<ROOT>/config.toml",
       "<ROOT>/out/srt-settings.json",
       "<ROOT>/srt/base.jsonc"
     ],
-    "denyRead": []
+    "allowWrite": [
+      "."
+    ]
   },
   "network": {
     "allowedDomains": [],
