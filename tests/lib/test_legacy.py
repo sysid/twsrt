@@ -1,4 +1,4 @@
-"""4.x -> common schema: one converter for the bridge and `twsrt migrate`.
+"""4.x -> common schema: the converter behind `twsrt migrate`.
 
 FR-063 (srt keys without a core concept go to the extensions of every vendor
 that applied them in 4.x), FR-058 (inexpressible 4.x input fails naming the
@@ -12,7 +12,6 @@ import pytest
 from twsrt.lib.compile import compile_policy
 from twsrt.lib.legacy.convert import (
     READ_DEFAULT_FRAGMENT,
-    bridge_features,
     convert_bash_fragment,
     convert_srt_fragment,
 )
@@ -176,14 +175,3 @@ def test_converted_fragments_compile_into_the_4x_policy() -> None:
     assert policy.network.mode == "allowlist"
     assert policy.commands.deny == ("sudo",)
     assert policy.credentials == (EnvVarCredential("J", "mask", ("j.example",)),)
-
-
-def test_bridge_features_reproduce_4x_credential_behaviour() -> None:
-    masked = (EnvVarCredential("J", "mask", ("j.example",)),)
-    features = bridge_features(masked)
-    assert features["srt"] == frozenset({"deny", "mask"})
-    assert all(
-        features[t] == frozenset()
-        for t in ("claude", "codex", "copilot", "copilot-jetbrains")
-    )
-    assert bridge_features(())["srt"] == frozenset({"deny"})

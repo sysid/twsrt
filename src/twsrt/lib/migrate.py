@@ -110,17 +110,17 @@ def _config_toml(
     # written any more (design MD5).
     targets["srt_settings"] = tilde(config.sources["srt"].output_path.resolve())
     for key, path in (
-        ("claude_settings", config.claude_settings_path),
-        ("copilot_output", config.copilot_output_path),
-        ("copilot_settings", config.copilot_settings_path),
-        ("codex_config", config.codex_config_path),
-        ("codex_rules", config.codex_rules_path),
+        ("claude_settings", config.targets.claude_settings_path),
+        ("copilot_output", config.targets.copilot_output_path),
+        ("copilot_settings", config.targets.copilot_settings_path),
+        ("codex_config", config.targets.codex_config_path),
+        ("codex_rules", config.targets.codex_rules_path),
     ):
         if path is not None:
             targets[key] = tilde(path.resolve())
-    if config.copilot_jetbrains_xml_paths:
+    if config.targets.copilot_jetbrains_xml_paths:
         targets["copilot_jetbrains_xml"] = [
-            tilde(path.resolve()) for path in config.copilot_jetbrains_xml_paths
+            tilde(path.resolve()) for path in config.targets.copilot_jetbrains_xml_paths
         ]
     document["targets"] = targets
     return tomlkit.dumps(document)
