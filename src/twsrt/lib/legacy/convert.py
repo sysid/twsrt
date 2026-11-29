@@ -112,6 +112,9 @@ def _network(
             )
 
 
+_EMPTY_ONLY_KINDS = ("files", "awsPairs", "sigv4")
+
+
 def _credentials(section: dict[str, Any], source: str) -> dict[str, Any]:
     # srt's default; twsrt never emits the cleartext escape hatch, so only
     # the default converts.
@@ -120,7 +123,25 @@ def _credentials(section: dict[str, Any], source: str) -> dict[str, Any]:
             f"{source}: credentials.allowPlaintextInject = true sends credentials in "
             "cleartext; twsrt does not generate it. Remove it or set it to false"
         )
-    unknown = sorted(set(section) - {"envVars", "allowPlaintextInject"})
+    # srt 0.0.83 credential kinds without a common-schema form (design MD12):
+    # an empty one states no policy and converts to nothing.
+    for key in _EMPTY_ONLY_KINDS:
+        value = section.get(key)
+        if value not in (None, [], {}):
+            hint = (
+                "; protect the paths with filesystem.denyRead instead "
+                "(filesystem.read.deny after migration; on macOS srt degrades file "
+                "masking to deny)"
+                if key == "files"
+                else ""
+            )
+            raise ValueError(
+                f"{source}: credentials.{key} with entries is not supported; only "
+                f"envVars{hint}"
+            )
+    unknown = sorted(
+        set(section) - {"envVars", "allowPlaintextInject", *_EMPTY_ONLY_KINDS}
+    )
     if unknown:
         raise ValueError(
             f"{source}: credentials.{unknown[0]} is not supported; only envVars"

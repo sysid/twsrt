@@ -115,7 +115,10 @@ class TestSrtFragment:
         [
             ({"enabled": False}, "enabled"),
             ({"network": {"tlsTerminate": {}}}, "tlsTerminate"),
-            ({"credentials": {"files": []}}, "credentials.files"),
+            (
+                {"credentials": {"files": [{"path": "~/x", "mode": "deny"}]}},
+                "credentials.files",
+            ),
             (
                 {
                     "credentials": {
@@ -196,3 +199,25 @@ def test_plaintext_inject_on_is_refused() -> None:
     with pytest.raises(ValueError) as error:
         convert_srt_fragment({"credentials": {"allowPlaintextInject": True}}, SOURCE)
     assert SOURCE in str(error.value) and "allowPlaintextInject" in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "empty",
+    [{"files": []}, {"awsPairs": []}, {"sigv4": {}}],
+    ids=lambda e: next(iter(e)),
+)
+def test_empty_srt_credential_kinds_convert_to_nothing(empty: dict) -> None:
+    """srt 0.0.83 credential kinds without a common-schema form: empty is no policy."""
+    converted = convert_srt_fragment(
+        {"credentials": {**empty, "envVars": [{"name": "A", "mode": "deny"}]}}, SOURCE
+    )
+    assert converted == {"credentials": {"envVars": {"A": {"mode": "deny"}}}}
+
+
+def test_file_credentials_with_entries_name_the_replacement() -> None:
+    document = {"credentials": {"files": [{"path": "~/.netrc", "mode": "deny"}]}}
+    with pytest.raises(ValueError) as error:
+        convert_srt_fragment(document, SOURCE)
+    message = str(error.value)
+    assert SOURCE in message and "credentials.files" in message
+    assert "filesystem.read.deny" in message
