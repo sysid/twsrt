@@ -23,6 +23,7 @@ from twsrt.lib.jsonc import load as load_jsonc, split_comments
 from twsrt.lib.models import AppConfig, ResolvedProfile
 from twsrt.lib.profiles import resolve_profile
 from twsrt.lib.sources import compile_sources
+from twsrt.lib.extensions import SRT_SCHEMA_KEYS
 
 SEVERITIES = ("error", "warning", "info")
 
@@ -32,68 +33,8 @@ _DOMAIN_LISTS = ("allowedDomains", "deniedDomains")
 _BASH_LISTS = ("allow", "ask", "deny")
 _ALLOW_PATH_LISTS = ("allowWrite", "allowRead")
 
-# Keys srt's config schema accepts; srt strips anything else without a word.
-# ponytail: hand-copied from SandboxRuntimeConfigSchema in sandbox-runtime
-# 0.0.83 (dist/sandbox/sandbox-config.js); a newer srt key is reported until
-# added here. Refresh: `make srt-schema-check` (REFERENCE: After an srt upgrade).
-# Upgrade path: read the schema from the installed srt.
-_SRT_SCHEMA_KEYS = {
-    "": {
-        "network",
-        "filesystem",
-        "credentials",
-        "ignoreViolations",
-        "enableWeakerNestedSandbox",
-        "allowNestedUserNamespaces",
-        "enableWeakerNetworkIsolation",
-        "allowAppleEvents",
-        "ripgrep",
-        "mandatoryDenySearchDepth",
-        "allowPty",
-        "seccomp",
-        "bwrapPath",
-        "socatPath",
-        "javaAgentJarPath",
-        "windows",
-        "git",
-        # Listed in _TWSRT_ONLY_SRT_KEYS below.
-        "enabled",
-    },
-    "network": {
-        "allowedDomains",
-        "deniedDomains",
-        "deniedDomainReasons",
-        "strictAllowlist",
-        "deniedResolvedAddresses",
-        "allowUnixSockets",
-        "allowAllUnixSockets",
-        "allowLocalBinding",
-        "allowMachLookup",
-        "httpProxyPort",
-        "socksProxyPort",
-        "mitmProxy",
-        "filterRequest",
-        "allowPlaintextHeaderSet",
-        "stripResponseHeaders",
-        "refuseOpaqueTunnels",
-        "requireHostMatch",
-        "ambiguousRequestTarget",
-        "tlsTerminate",
-        "parentProxy",
-    },
-    "filesystem": {
-        "disabled",
-        "denyRead",
-        "allowRead",
-        "allowWrite",
-        "denyWrite",
-        "allowGitConfig",
-    },
-}
-# (section, key) pairs in _SRT_SCHEMA_KEYS that srt's schema lacks on purpose:
-# "enabled" is twsrt's own key for Claude's sandbox.enabled. The drift check
-# (scripts/srt-schema-check.py) skips them.
-_TWSRT_ONLY_SRT_KEYS = {("", "enabled")}
+# Keys srt's config schema accepts; the one copy lives in extensions.py.
+_SRT_SCHEMA_KEYS = SRT_SCHEMA_KEYS
 
 # `// doctor-ignore` or `// doctor-ignore: free-text reason` after an entry.
 _IGNORE_DIRECTIVE = re.compile(r"//\s*doctor-ignore\b")
