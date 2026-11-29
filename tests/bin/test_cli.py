@@ -1906,7 +1906,7 @@ class TestCopilotNativeTargets:
 
         assert result.exit_code == 1
         assert (
-            'Accept with [fidelity.accept] copilot-jetbrains = ["command-rules-missing:rm"]'
+            '[fidelity.accept]\ncopilot-jetbrains = ["command-rules-missing:rm"]'
             in result.stderr
         )
         assert "nothing written" in result.stderr
