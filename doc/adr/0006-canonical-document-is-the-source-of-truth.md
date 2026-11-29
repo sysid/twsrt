@@ -1,6 +1,6 @@
 # ADR 0006: The canonical document is the single source of truth
 
-- **Status:** Accepted (records an existing invariant)
+- **Status:** Superseded by [ADR 0012](0012-compiled-policy-is-the-source-of-truth.md) (2026-11-29)
 - **Date:** 2026-10-03
 - **Deciders:** Tom
 - **Implementation:** `src/twsrt/bin/cli.py` `_compile`, `generate`; `src/twsrt/lib/sources.py`

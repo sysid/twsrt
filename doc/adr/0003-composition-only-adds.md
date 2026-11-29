@@ -5,7 +5,11 @@
 - **Deciders:** Tom
 - **Implementation:** `src/twsrt/lib/composition.py` `_merge`; `src/twsrt/lib/sources.py`
   `_reject_cross_action_conflicts`; `src/twsrt/lib/profiles.py` `resolve_profile`
-- **Amended by:** ADR 0010 (`[sandbox_overrides]` removed; scalars have one value)
+- **Amended by:** ADR 0010 (`[sandbox_overrides]` removed; scalars have one value); 2026-11-29
+  (ADR 0012): composition runs on the common schema (`compile.py`). Two refinements: a credential
+  declared in several fragments must be declared identically (no list union of inject hosts),
+  and `network.mode` is derived after composition unless a fragment states it, so a child may
+  add the first allowed host without a conflict
 - **Related:** `SECURITY_CONCEPT.md` §3.2; `doc/REFERENCE.md` → "Compiler model"; ADR 0004 (per-project policy)
 
 ## Context
