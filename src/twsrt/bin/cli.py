@@ -20,7 +20,7 @@ from twsrt.lib.models import (
     CompilationResult,
 )
 
-__version__ = "4.0.0"
+__version__ = "4.0.1"
 
 app = typer.Typer(
     name="twsrt",
