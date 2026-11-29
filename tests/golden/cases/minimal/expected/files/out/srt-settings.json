@@ -4,8 +4,10 @@
     "denyRead": [],
     "denyWrite": [
       "<ROOT>/config.toml",
+      "<ROOT>/out/policy.json",
       "<ROOT>/out/srt-settings.json",
-      "<ROOT>/srt/base.jsonc"
+      "<ROOT>/policy/read-default.jsonc",
+      "<ROOT>/policy/srt-base.jsonc"
     ],
     "allowWrite": [
       "."

@@ -16,7 +16,8 @@ from twsrt.lib.config import load_config, resolve_profile
 from twsrt.lib.jsonc import load as load_jsonc
 from twsrt.lib.migrate import migrate
 
-GOLDEN = Path(__file__).parent.parent / "golden" / "cases"
+# The golden cases as they were in 4.x (plan S01), before S14 converted them.
+FIXTURES_4X = Path(__file__).parent / "fixtures" / "4x"
 
 CONFIG_4X = """\
 schema_version = 1
@@ -205,12 +206,12 @@ class TestRefused:
             migrate(config, tmp_path / "new")
 
 
-@pytest.mark.parametrize("case", sorted(p.name for p in GOLDEN.iterdir()))
+@pytest.mark.parametrize("case", sorted(p.name for p in FIXTURES_4X.iterdir()))
 def test_every_golden_configuration_converts_and_compiles(
     case: str, tmp_path: Path
 ) -> None:
     old = tmp_path / "old"
-    shutil.copytree(GOLDEN / case, old, ignore=shutil.ignore_patterns("expected"))
+    shutil.copytree(FIXTURES_4X / case, old)
     out = tmp_path / "new"
 
     migrate(old / "config.toml", out)

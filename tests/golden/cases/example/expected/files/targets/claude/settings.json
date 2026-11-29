@@ -41,12 +41,13 @@
       "Read(~/vault/*.key)",
       "Edit(~/vault/*.key)",
       "Edit(**/generated-lock)",
-      "Edit(/<ROOT>/bash/base.jsonc)",
       "Edit(/<ROOT>/config.toml)",
-      "Edit(/<ROOT>/out/bash-rules.json)",
+      "Edit(/<ROOT>/out/policy.json)",
       "Edit(/<ROOT>/out/srt-settings.json)",
-      "Edit(/<ROOT>/srt/base.jsonc)",
-      "Edit(/<ROOT>/srt/work.jsonc)",
+      "Edit(/<ROOT>/policy/bash-base.jsonc)",
+      "Edit(/<ROOT>/policy/read-default.jsonc)",
+      "Edit(/<ROOT>/policy/srt-base.jsonc)",
+      "Edit(/<ROOT>/policy/srt-work.jsonc)",
       "Edit(config/hooks)",
       "Edit(~/notes.txt)",
       "WebFetch(domain:*.tracker.example)",
@@ -70,7 +71,11 @@
       "docker"
     ],
     "autoAllowBashIfSandboxed": true,
+    "enabled": true,
+    "allowUnsandboxedCommands": false,
+    "failIfUnavailable": true,
     "network": {
+      "strictAllowlist": true,
       "allowedDomains": [
         "*.github.com",
         "github.com",
@@ -81,22 +86,20 @@
         "*.tracker.example",
         "evil.example"
       ],
+      "allowLocalBinding": true,
       "allowUnixSockets": [
         "~/run/agent.sock"
       ],
-      "allowLocalBinding": true,
       "allowMachLookup": [
         "com.example.helper"
       ],
-      "httpProxyPort": 3128,
-      "strictAllowlist": true
+      "httpProxyPort": 3128
     },
     "filesystem": {
       "denyRead": [],
       "denyWrite": [],
       "allowWrite": []
     },
-    "enabled": true,
     "enableWeakerNetworkIsolation": true,
     "ignoreViolations": {
       "*": [
@@ -105,8 +108,6 @@
       "git push": [
         "/usr/bin/nc"
       ]
-    },
-    "allowUnsandboxedCommands": false,
-    "failIfUnavailable": true
+    }
   }
 }

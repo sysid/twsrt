@@ -78,6 +78,16 @@ class CopilotGenerator:
             "deniedUrls": sandbox.denied_urls,
         }
 
+    def render_write_files(self, policy: Policy, config: AppConfig) -> dict[Path, str]:
+        """The flags file and settings.json, each only when configured."""
+        files: dict[Path, str] = {}
+        if config.copilot_output_path is not None:
+            files[config.copilot_output_path] = (
+                self.generate_flags(policy, config) + "\n"
+            )
+        files.update(self.render_settings(policy, config))
+        return files
+
     def render_settings(self, policy: Policy, config: AppConfig) -> dict[Path, str]:
         """settings.json with the owned keys replaced; {} when not configured."""
         target = config.copilot_settings_path

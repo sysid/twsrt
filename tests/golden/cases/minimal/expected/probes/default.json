@@ -12,6 +12,17 @@
   },
   {
     "kind": "write-deny",
+    "rule": "<ROOT>/out/policy.json",
+    "command": ": >> <ROOT>/out/policy.json",
+    "expect": "DENY",
+    "control": true,
+    "artifact": null,
+    "skip_reason": null,
+    "section": "denyWrite",
+    "proxy_verdict": false
+  },
+  {
+    "kind": "write-deny",
     "rule": "<ROOT>/out/srt-settings.json",
     "command": ": >> <ROOT>/out/srt-settings.json",
     "expect": "DENY",
@@ -23,8 +34,19 @@
   },
   {
     "kind": "write-deny",
-    "rule": "<ROOT>/srt/base.jsonc",
-    "command": ": >> <ROOT>/srt/base.jsonc",
+    "rule": "<ROOT>/policy/read-default.jsonc",
+    "command": ": >> <ROOT>/policy/read-default.jsonc",
+    "expect": "DENY",
+    "control": true,
+    "artifact": null,
+    "skip_reason": null,
+    "section": "denyWrite",
+    "proxy_verdict": false
+  },
+  {
+    "kind": "write-deny",
+    "rule": "<ROOT>/policy/srt-base.jsonc",
+    "command": ": >> <ROOT>/policy/srt-base.jsonc",
     "expect": "DENY",
     "control": true,
     "artifact": null,

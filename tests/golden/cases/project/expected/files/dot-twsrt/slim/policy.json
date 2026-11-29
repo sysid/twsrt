@@ -1,0 +1,40 @@
+{
+  "commands": {
+    "ask": [
+      "git push"
+    ],
+    "deny": [
+      "sudo"
+    ]
+  },
+  "filesystem": {
+    "read": {
+      "default": "allow",
+      "deny": [
+        "~/secrets"
+      ]
+    },
+    "write": {
+      "allow": [
+        "."
+      ],
+      "deny": [
+        "<ROOT>/.twsrt",
+        "<ROOT>/config.toml",
+        "<ROOT>/out/policy.json",
+        "<ROOT>/out/srt-settings.json",
+        "<ROOT>/policy/bash-base.jsonc",
+        "<ROOT>/policy/read-default.jsonc",
+        "<ROOT>/policy/srt-base.jsonc",
+        "<ROOT>/policy/srt-cloud.jsonc",
+        "~/secrets"
+      ]
+    }
+  },
+  "network": {
+    "allow": [
+      "github.com"
+    ],
+    "mode": "allowlist"
+  }
+}

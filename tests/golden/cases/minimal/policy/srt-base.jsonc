@@ -1,0 +1,10 @@
+// migrated from srt/base.jsonc
+{
+  "filesystem": {
+    "write": {
+      "allow": [
+        "."
+      ]
+    }
+  }
+}

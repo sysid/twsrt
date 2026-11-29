@@ -34,8 +34,9 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from twsrt.bin.cli import _compile, app
+from twsrt.bin.cli import _compile, _srt_rules, app
 from twsrt.lib.probe import derive_probes, scratch_root
+from twsrt.lib.srt import SrtGenerator
 
 CASES_DIR = Path(__file__).parent / "cases"
 EXPECTED = "expected"
@@ -48,8 +49,8 @@ UPDATE = os.environ.get("TWSRT_GOLDEN_UPDATE") == "1"
 COMMANDS: dict[str, list[tuple[str, list[str]]]] = {
     "example": [
         ("generate-preview", ["generate"]),
+        ("show-policy", ["show"]),
         ("show-srt", ["show", "srt"]),
-        ("show-bash", ["show", "bash"]),
         ("show-srt-work", ["show", "srt", "-p", "work"]),
         ("generate-write", ["generate", "-w"]),
     ],
@@ -101,8 +102,9 @@ def _probe_record(probe: object, root: Path) -> dict:
 
 
 def _probes(config_file: Path, profile: str, root: Path, home: Path) -> list[dict]:
-    _, compiled = _compile(config_file, profile)
-    srt = compiled.srt_result
+    config, compiled = _compile(config_file, profile)
+    rendering = SrtGenerator().render(compiled.policy, config).document
+    srt = _srt_rules(rendering)
     probes = derive_probes(srt, root, home, scratch_root(srt, root, home))
     return [_probe_record(probe, root) for probe in probes]
 

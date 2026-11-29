@@ -14,11 +14,12 @@
       <option value="<ROOT>/home/dev" />
     </sandboxReadwritePaths>
     <sandboxReadonlyPaths>
-      <option value="<ROOT>/bash/base.jsonc" />
       <option value="<ROOT>/config.toml" />
-      <option value="<ROOT>/out/bash-rules.json" />
+      <option value="<ROOT>/out/policy.json" />
       <option value="<ROOT>/out/srt-settings.json" />
-      <option value="<ROOT>/srt/base.jsonc" />
+      <option value="<ROOT>/policy/bash-base.jsonc" />
+      <option value="<ROOT>/policy/read-default.jsonc" />
+      <option value="<ROOT>/policy/srt-base.jsonc" />
       <option value="<ROOT>/targets/copilot/settings.json" />
       <option value="<ROOT>/targets/jetbrains/IntelliJIdea2026.2/options/github-copilot.xml" />
     </sandboxReadonlyPaths>

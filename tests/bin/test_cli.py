@@ -1,4 +1,4 @@
-"""Tests for CLI commands: init, version, generate, edit."""
+"""Tests for CLI commands: config, version, generate, diff, edit, show."""
 
 import json
 from pathlib import Path
@@ -9,8 +9,7 @@ import pytest
 from typer.testing import CliRunner
 
 from twsrt.bin.cli import __version__, _editor_argv, _resolve_editor, app
-from twsrt.lib.legacy.config import load_config
-from twsrt.lib.models import Action, Scope, SecurityRule, Source
+from twsrt.lib.config import load_config
 
 runner = CliRunner()
 
@@ -26,6 +25,129 @@ def _help_text(*argv: str) -> str:
     result = runner.invoke(app, [*argv, "--help"], env={"COLUMNS": "200"})
     assert result.exit_code == 0, result.output
     return " ".join(click.unstyle(result.output).split())
+
+
+# --- Schema-2 fixtures ---------------------------------------------------------
+
+# Filesystem and network rules; every profile states its read default.
+SANDBOX_FRAGMENT = {
+    "filesystem": {
+        "read": {"default": "allow", "deny": ["**/.env", "**/.aws", "~/.ssh"]},
+        "write": {"allow": [".", "/tmp"], "deny": ["**/*.pem", "**/*.key"]},
+    },
+    "network": {
+        "allow": ["github.com", "*.github.com", "pypi.org"],
+        "deny": ["evil.com"],
+    },
+}
+
+COMMANDS_FRAGMENT = {
+    "commands": {
+        "deny": ["rm", "sudo", "git push --force"],
+        "ask": ["git push", "git commit", "pip install"],
+    },
+}
+
+
+@pytest.fixture
+def sandbox_fragment(tmp_twsrt_dir: Path) -> Path:
+    path = tmp_twsrt_dir / "policy" / "sandbox.jsonc"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(SANDBOX_FRAGMENT, indent=2))
+    return path
+
+
+@pytest.fixture
+def commands_fragment(tmp_twsrt_dir: Path) -> Path:
+    path = tmp_twsrt_dir / "policy" / "commands.jsonc"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(COMMANDS_FRAGMENT, indent=2))
+    return path
+
+
+@pytest.fixture
+def config_file(
+    tmp_twsrt_dir: Path,
+    sandbox_fragment: Path,
+    commands_fragment: Path,
+    claude_settings_file: Path,
+    tmp_path: Path,
+) -> Path:
+    """Two fragments in one profile; Claude (with existing settings) and Codex."""
+    config = tmp_twsrt_dir / "config.toml"
+    config.write_text(
+        "schema_version = 2\n"
+        'default_profile = "default"\n'
+        "[fragments.sandbox]\n"
+        f'path = "{sandbox_fragment}"\n'
+        "[fragments.commands]\n"
+        f'path = "{commands_fragment}"\n'
+        "[profiles.default]\n"
+        'fragments = ["sandbox", "commands"]\n'
+        "[targets]\n"
+        f'claude_settings = "{claude_settings_file}"\n'
+        f'codex_config = "{tmp_path / ".codex" / "config.toml"}"\n'
+        f'codex_rules = "{tmp_path / ".codex" / "rules" / "twsrt.rules"}"\n'
+    )
+    return config
+
+
+def _make_config(
+    tmp_path: Path, fragment: dict | None = None, targets: bool = True
+) -> Path:
+    """Write a schema-2 config.toml and its fragments; return the config path.
+
+    The profile selects two fragments, as `twsrt migrate` writes them:
+    read-default (reads allowed unless denied, the 4.x behaviour) and base
+    (the test's policy, in the common schema). targets=True configures
+    claude, copilot and codex under tmp_path; pass False when the test
+    appends its own [targets] table. The compiled policy goes to
+    policy.json next to config.toml.
+    """
+    twsrt_dir = tmp_path / "config" / "twsrt"
+    (twsrt_dir / "policy").mkdir(parents=True)
+    (twsrt_dir / "policy" / "read-default.jsonc").write_text(
+        json.dumps({"filesystem": {"read": {"default": "allow"}}})
+    )
+    (twsrt_dir / "policy" / "base.jsonc").write_text(json.dumps(fragment or {}))
+
+    config = twsrt_dir / "config.toml"
+    config.write_text(
+        "schema_version = 2\n"
+        'default_profile = "default"\n'
+        "[fragments.read-default]\n"
+        'path = "policy/read-default.jsonc"\n'
+        "[fragments.base]\n"
+        'path = "policy/base.jsonc"\n'
+        "[profiles.default]\n"
+        'fragments = ["read-default", "base"]\n'
+    )
+    if targets:
+        config.write_text(
+            config.read_text()
+            + "[targets]\n"
+            + f'claude_settings = "{tmp_path / ".claude" / "settings.json"}"\n'
+            + f'copilot_output = "{tmp_path / "copilot-flags.txt"}"\n'
+            + f'codex_config = "{tmp_path / ".codex" / "config.toml"}"\n'
+        )
+    return config
+
+
+def _base_fragment(config: Path) -> Path:
+    """The fragment _make_config writes the test's policy into."""
+    return config.parent / "policy" / "base.jsonc"
+
+
+def _make_codex_rules_config(tmp_path: Path) -> Path:
+    """Codex with a rules file: generate warns that rules bind only escalations."""
+    config = _make_config(tmp_path, {"commands": {"ask": ["git push"]}}, targets=False)
+    config.write_text(
+        config.read_text()
+        + "[targets]\n"
+        + f'codex_config = "{tmp_path / ".codex" / "config.toml"}"\n'
+        + f'codex_rules = "{tmp_path / ".codex" / "rules" / "twsrt.rules"}"\n'
+    )
+    return config
 
 
 class TestVersion:
@@ -47,49 +169,49 @@ class TestBareInvocation:
         assert "Usage" in result.output
         assert "config" in result.output
 
-    def test_top_level_help_explains_canonical_config_feeds_agent_translations(
+    def test_top_level_help_explains_the_compiled_policy_feeds_every_target(
         self,
     ) -> None:
         help_text = _help_text()
 
-        assert "canonical config" in help_text
-        assert "input for every agent translation" in help_text
+        assert "one vendor-neutral document, the single source of truth" in help_text
+        assert "is translated from it" in help_text
 
-    def test_show_help_says_its_output_is_the_input_for_agent_translations(
+    def test_show_help_says_its_output_is_the_input_for_target_translations(
         self,
     ) -> None:
         help_text = _help_text("show")
 
-        assert "input for every agent translation" in help_text
+        assert "input for every target translation" in help_text
 
 
 class TestDiagnosticOutput:
     def test_warning_is_yellow_on_stderr_without_coloring_generated_stdout(
         self, tmp_path: Path
     ) -> None:
-        config = _make_config(tmp_path, {}, {"deny": [], "ask": ["git push"]})
+        config = _make_codex_rules_config(tmp_path)
 
         result = runner.invoke(
             app,
-            ["-c", str(config), "generate", "copilot"],
+            ["-c", str(config), "generate", "codex"],
             env={"NO_COLOR": None},
             color=True,
         )
 
         assert result.exit_code == 0, result.output
-        assert "--deny-tool 'shell(git push)'" in result.stdout
+        assert 'default_permissions = "twsrt"' in result.stdout
         assert "\x1b[" not in result.stdout
-        assert "Warning:" in result.stderr
+        assert "Warning: Codex execution rules apply only" in result.stderr
         assert "\x1b[33m" in result.stderr
 
     def test_no_color_disables_ansi_even_for_color_capable_terminal(
         self, tmp_path: Path
     ) -> None:
-        config = _make_config(tmp_path, {}, {"deny": [], "ask": ["git push"]})
+        config = _make_codex_rules_config(tmp_path)
 
         result = runner.invoke(
             app,
-            ["-c", str(config), "generate", "copilot"],
+            ["-c", str(config), "generate", "codex"],
             env={"NO_COLOR": ""},
             color=True,
         )
@@ -115,7 +237,7 @@ class TestDiagnosticOutput:
     def test_verbose_reports_secret_safe_lifecycle_debug_to_stderr(
         self, tmp_path: Path
     ) -> None:
-        config = _make_config(tmp_path, {}, {"deny": [], "ask": ["git push"]})
+        config = _make_config(tmp_path, {"commands": {"ask": ["git push"]}})
 
         result = runner.invoke(
             app,
@@ -127,13 +249,13 @@ class TestDiagnosticOutput:
         assert result.exit_code == 0, result.output
         assert "Debug:" in result.stderr
         assert "profile 'default'" in result.stderr
-        assert "rules=" in result.stderr
+        assert "fragments=" in result.stderr
         assert "git push" not in result.stderr
         assert "\x1b[36m" in result.stderr
         assert "Debug:" not in result.stdout
 
     def test_normal_execution_has_no_debug_output(self, tmp_path: Path) -> None:
-        config = _make_config(tmp_path, {})
+        config = _make_config(tmp_path)
 
         result = runner.invoke(app, ["-c", str(config), "generate", "claude"])
 
@@ -143,8 +265,8 @@ class TestDiagnosticOutput:
     def test_verbose_error_includes_traceback_and_concise_error(
         self, tmp_path: Path
     ) -> None:
-        config = _make_config(tmp_path, {})
-        (tmp_path / "srt.jsonc").write_text("{invalid")
+        config = _make_config(tmp_path)
+        _base_fragment(config).write_text("{invalid")
 
         result = runner.invoke(
             app,
@@ -158,7 +280,7 @@ class TestDiagnosticOutput:
 
     def test_diff_styles_clean_and_drift_results(self, tmp_path: Path) -> None:
         config, claude_target, _ = _make_config_with_targets(
-            tmp_path, {}, {"deny": ["rm"], "ask": []}
+            tmp_path, {"commands": {"deny": ["rm"]}}
         )
         generated = runner.invoke(
             app,
@@ -177,7 +299,7 @@ class TestDiagnosticOutput:
         )
 
         assert result.exit_code == 1
-        assert "canonical: no drift" in result.stdout
+        assert "policy: no drift" in result.stdout
         assert "\x1b[32m" in result.stdout
         assert "claude:" in result.stdout
         assert "\x1b[33m" in result.stdout
@@ -193,8 +315,7 @@ class TestInit:
         assert result.exit_code == 0
         assert twsrt_dir.exists()
         assert config.exists()
-        assert (twsrt_dir / "srt/base.jsonc").exists()
-        assert (twsrt_dir / "bash/base.jsonc").exists()
+        assert (twsrt_dir / "policy/base.jsonc").exists()
 
     def test_init_existing_files_skips_with_warning(self, tmp_path: Path) -> None:
         twsrt_dir = tmp_path / "config" / "twsrt"
@@ -216,11 +337,12 @@ class TestInit:
             result = runner.invoke(app, ["-c", str(config), "config", "--init"])
         assert result.exit_code == 0
         content = config.read_text()
+        assert "schema_version = 2" in content
         # Default claude_settings is the file Claude Code reads
         assert 'claude_settings = "~/.claude/settings.json"' in content
         # Copilot should be commented out
         assert "# copilot_output" in content
-        assert "[sources.srt.fragments.base]" in content
+        assert "[fragments.base]" in content
         assert "[profiles.default]" in content
         assert "[targets]" in content
 
@@ -240,209 +362,176 @@ class TestEdit:
     """`twsrt edit` opens the fragments the resolved profile is made of."""
 
     def test_dry_run_names_the_fragments_without_opening_an_editor(
-        self, srt_file: Path, bash_rules_file: Path, config_toml_file: Path
+        self, sandbox_fragment: Path, commands_fragment: Path, config_file: Path
     ) -> None:
         with patch("twsrt.bin.cli.subprocess.run") as run:
-            result = runner.invoke(app, ["-c", str(config_toml_file), "edit", "-n"])
+            result = runner.invoke(app, ["-c", str(config_file), "edit", "-n"])
 
         assert result.exit_code == 0, result.output
-        assert str(srt_file) in result.stdout
-        assert str(bash_rules_file) in result.stdout
+        assert str(sandbox_fragment) in result.stdout
+        assert str(commands_fragment) in result.stdout
         run.assert_not_called()
 
     def test_every_fragment_opens_in_one_editor_invocation(
         self,
-        srt_file: Path,
-        bash_rules_file: Path,
-        config_toml_file: Path,
+        sandbox_fragment: Path,
+        commands_fragment: Path,
+        config_file: Path,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         monkeypatch.setenv("EDITOR", "dummy-editor")
         with patch("twsrt.bin.cli.subprocess.run") as run:
             run.return_value = MagicMock(returncode=0)
-            result = runner.invoke(app, ["-c", str(config_toml_file), "edit"])
+            result = runner.invoke(app, ["-c", str(config_file), "edit"])
 
         assert result.exit_code == 0, result.output
         run.assert_called_once()
         argv = run.call_args[0][0]
-        # Source kind order follows config.toml: srt before bash.
-        assert argv[1:] == [str(srt_file), str(bash_rules_file)]
+        # Fragment order follows config.toml: sandbox before commands.
+        assert argv[1:] == [str(sandbox_fragment), str(commands_fragment)]
 
-    def test_one_source_kind_can_be_selected(
-        self,
-        srt_file: Path,
-        bash_rules_file: Path,
-        config_toml_file: Path,
-        monkeypatch: pytest.MonkeyPatch,
+    def test_an_unknown_profile_lists_the_available_ones(
+        self, config_file: Path
     ) -> None:
-        monkeypatch.setenv("EDITOR", "dummy-editor")
-        with patch("twsrt.bin.cli.subprocess.run") as run:
-            run.return_value = MagicMock(returncode=0)
-            result = runner.invoke(app, ["-c", str(config_toml_file), "edit", "srt"])
-
-        assert result.exit_code == 0, result.output
-        assert run.call_args[0][0][1:] == [str(srt_file)]
-
-    def test_an_unknown_kind_lists_the_available_ones(
-        self, srt_file: Path, bash_rules_file: Path, config_toml_file: Path
-    ) -> None:
-        result = runner.invoke(app, ["-c", str(config_toml_file), "edit", "bogus"])
+        result = runner.invoke(
+            app, ["-c", str(config_file), "edit", "--profile", "bogus"]
+        )
 
         assert result.exit_code == 1
         assert "bogus" in result.stderr
-        assert "srt" in result.stderr and "bash" in result.stderr
+        assert "available: default" in result.stderr
 
     def test_an_editor_with_arguments_is_split_into_argv(
-        self,
-        srt_file: Path,
-        bash_rules_file: Path,
-        config_toml_file: Path,
-        monkeypatch: pytest.MonkeyPatch,
+        self, config_file: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """EDITOR='nvim -p' must exec nvim, not a binary called 'nvim -p'."""
         monkeypatch.setenv("EDITOR", "nvim -p")
 
         with patch("twsrt.bin.cli.subprocess.run") as run:
             run.return_value = MagicMock(returncode=0)
-            result = runner.invoke(app, ["-c", str(config_toml_file), "edit"])
+            result = runner.invoke(app, ["-c", str(config_file), "edit"])
 
         assert result.exit_code == 0, result.output
         assert run.call_args[0][0][:2] == ["nvim", "-p"]
 
-    def test_the_editor_exit_code_is_passed_through(
-        self, srt_file: Path, bash_rules_file: Path, config_toml_file: Path
-    ) -> None:
+    def test_the_editor_exit_code_is_passed_through(self, config_file: Path) -> None:
         with patch("twsrt.bin.cli.subprocess.run") as run:
             run.return_value = MagicMock(returncode=3)
-            result = runner.invoke(app, ["-c", str(config_toml_file), "edit"])
+            result = runner.invoke(app, ["-c", str(config_file), "edit"])
 
         assert result.exit_code == 3
 
     def test_a_missing_editor_is_reported(
-        self,
-        srt_file: Path,
-        bash_rules_file: Path,
-        config_toml_file: Path,
-        monkeypatch: pytest.MonkeyPatch,
+        self, config_file: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setenv("EDITOR", "definitely-not-an-editor")
 
         with patch("twsrt.bin.cli.subprocess.run", side_effect=FileNotFoundError):
-            result = runner.invoke(app, ["-c", str(config_toml_file), "edit"])
+            result = runner.invoke(app, ["-c", str(config_file), "edit"])
 
         assert result.exit_code == 1
         assert "definitely-not-an-editor" in result.stderr
 
     def test_a_registered_fragment_missing_on_disk_is_info_and_still_opens(
-        self, srt_file: Path, bash_rules_file: Path, config_toml_file: Path
+        self, sandbox_fragment: Path, config_file: Path
     ) -> None:
         """Opening a not-yet-existing fragment is how you create one."""
-        srt_file.unlink()
+        sandbox_fragment.unlink()
 
         with patch("twsrt.bin.cli.subprocess.run") as run:
             run.return_value = MagicMock(returncode=0)
-            result = runner.invoke(app, ["-c", str(config_toml_file), "edit"])
+            result = runner.invoke(app, ["-c", str(config_file), "edit"])
 
         assert "Info: fragment does not exist yet" in result.stderr
-        assert str(srt_file) in run.call_args[0][0]
+        assert str(sandbox_fragment) in run.call_args[0][0]
         # The editor was mocked, so the fragment is still absent afterwards and
         # the policy still does not compile -- which the report must say.
         assert result.exit_code == 1
         assert "not found" in result.stderr.lower()
 
     def test_verbose_dry_run_shows_the_exact_editor_command(
-        self,
-        srt_file: Path,
-        bash_rules_file: Path,
-        config_toml_file: Path,
-        monkeypatch: pytest.MonkeyPatch,
+        self, config_file: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A dry run that hides the -p it would pass is not much of a dry run."""
         monkeypatch.setenv("EDITOR", "nvim")
 
-        result = runner.invoke(
-            app, ["--verbose", "-c", str(config_toml_file), "edit", "-n"]
-        )
+        result = runner.invoke(app, ["--verbose", "-c", str(config_file), "edit", "-n"])
 
         assert result.exit_code == 0, result.output
         assert "nvim -p" in result.stderr
 
     def test_an_unstattable_fragment_warns_instead_of_crashing(
-        self, srt_file: Path, bash_rules_file: Path, config_toml_file: Path
+        self, sandbox_fragment: Path, config_file: Path
     ) -> None:
         """Path.exists() raises on EPERM; a sandbox or TCC-protected dir hits this."""
         real_exists = Path.exists
 
         def exists(self: Path, **kwargs) -> bool:
-            if self == srt_file:
+            if self == sandbox_fragment:
                 raise PermissionError(1, "Operation not permitted")
             return real_exists(self, **kwargs)
 
         with patch.object(Path, "exists", exists):
             with patch("twsrt.bin.cli.subprocess.run") as run:
                 run.return_value = MagicMock(returncode=0)
-                result = runner.invoke(app, ["-c", str(config_toml_file), "edit", "-n"])
+                result = runner.invoke(app, ["-c", str(config_file), "edit", "-n"])
 
         assert result.exit_code == 0, result.output
         assert "Operation not permitted" in result.stderr
-        assert str(srt_file) in result.stdout, "still offered for editing"
+        assert str(sandbox_fragment) in result.stdout, "still offered for editing"
 
     def test_drift_after_editing_points_at_the_regenerate_command(
-        self, srt_file: Path, bash_rules_file: Path, config_toml_file: Path
+        self, config_file: Path
     ) -> None:
         with patch("twsrt.bin.cli.subprocess.run") as run:
             run.return_value = MagicMock(returncode=0)
-            result = runner.invoke(app, ["-c", str(config_toml_file), "edit"])
+            result = runner.invoke(app, ["-c", str(config_file), "edit"])
 
-        # No canonical output has ever been written, so the compiled srt
-        # document cannot match disk.
+        # No compiled policy has ever been written, so it cannot match disk.
         assert result.exit_code == 0, result.output
-        assert "drift" in result.output
+        assert "policy: drift" in result.output
         assert "twsrt generate -w" in result.output
 
     def test_no_drift_is_reported_when_the_targets_are_current(
-        self,
-        srt_file: Path,
-        bash_rules_file: Path,
-        config_toml_file: Path,
-        tmp_path: Path,
+        self, config_file: Path
     ) -> None:
         with patch("twsrt.bin.cli.subprocess.run") as run:
             run.return_value = MagicMock(returncode=0)
-            runner.invoke(app, ["-c", str(config_toml_file), "generate", "-w"])
-            result = runner.invoke(app, ["-c", str(config_toml_file), "edit"])
+            written = runner.invoke(app, ["-c", str(config_file), "generate", "-w"])
+            assert written.exit_code == 0, written.output
+            result = runner.invoke(app, ["-c", str(config_file), "edit"])
 
         assert result.exit_code == 0, result.output
-        assert "no drift" in result.output
+        assert "policy: no drift" in result.output
         assert "twsrt generate -w" not in result.output
 
     def test_a_fragment_broken_during_editing_fails_loudly(
-        self, srt_file: Path, bash_rules_file: Path, config_toml_file: Path
+        self, sandbox_fragment: Path, config_file: Path
     ) -> None:
         """The editor still ran; the policy is now unusable and must say so."""
 
         def break_the_fragment(*args, **kwargs):
-            srt_file.write_text("{ this is not json")
+            sandbox_fragment.write_text("{ this is not json")
             return MagicMock(returncode=0)
 
         with patch("twsrt.bin.cli.subprocess.run", side_effect=break_the_fragment):
-            result = runner.invoke(app, ["-c", str(config_toml_file), "edit"])
+            result = runner.invoke(app, ["-c", str(config_file), "edit"])
 
         assert result.exit_code == 1
         assert "Error" in result.stderr
 
     def test_a_broken_fragment_still_opens_so_it_can_be_fixed(
-        self, srt_file: Path, bash_rules_file: Path, config_toml_file: Path
+        self, sandbox_fragment: Path, config_file: Path
     ) -> None:
         """edit resolves the profile; it must not compile before opening."""
-        srt_file.write_text("{ broken before we even start")
+        sandbox_fragment.write_text("{ broken before we even start")
 
         with patch("twsrt.bin.cli.subprocess.run") as run:
             run.return_value = MagicMock(returncode=0)
-            result = runner.invoke(app, ["-c", str(config_toml_file), "edit"])
+            result = runner.invoke(app, ["-c", str(config_file), "edit"])
 
         run.assert_called_once()
-        assert str(srt_file) in run.call_args[0][0]
+        assert str(sandbox_fragment) in run.call_args[0][0]
         assert result.exit_code == 1, "but the post-edit report still fails"
 
 
@@ -493,25 +582,18 @@ class TestEditorArgv:
 
 
 class TestGenerate:
-    def test_generate_claude_prints_to_stdout(
-        self, srt_file: Path, bash_rules_file: Path, config_toml_file: Path
-    ) -> None:
-        result = runner.invoke(app, ["-c", str(config_toml_file), "generate", "claude"])
+    def test_generate_claude_prints_to_stdout(self, config_file: Path) -> None:
+        result = runner.invoke(app, ["-c", str(config_file), "generate", "claude"])
         assert result.exit_code == 0, result.output
         output = json.loads(result.stdout)
         assert "permissions" in output
         assert "deny" in output["permissions"]
 
     def test_generate_claude_write_mode(
-        self,
-        srt_file: Path,
-        bash_rules_file: Path,
-        config_toml_file: Path,
-        claude_settings_file: Path,
-        tmp_path: Path,
+        self, config_file: Path, claude_settings_file: Path
     ) -> None:
         result = runner.invoke(
-            app, ["-c", str(config_toml_file), "generate", "claude", "--write"]
+            app, ["-c", str(config_file), "generate", "claude", "--write"]
         )
         assert result.exit_code == 0, result.output
         # Verify file was written
@@ -519,13 +601,13 @@ class TestGenerate:
         assert "permissions" in written
 
     def test_generate_preview_lists_every_file_write_would_write(
-        self, srt_file: Path, bash_rules_file: Path, config_toml_file: Path
+        self, config_file: Path
     ) -> None:
-        result = runner.invoke(app, ["-c", str(config_toml_file), "generate", "claude"])
+        result = runner.invoke(app, ["-c", str(config_file), "generate", "claude"])
 
         assert result.exit_code == 0, result.output
-        assert "Would write canonical:" in result.stderr
-        assert "Would write agent target:" in result.stderr
+        assert "Would write policy:" in result.stderr
+        assert "Would write target:" in result.stderr
         assert "settings.json" in result.stderr
         assert "Would write" not in result.stdout
 
@@ -533,7 +615,7 @@ class TestGenerate:
         self, tmp_path: Path
     ) -> None:
         """Staging runs in the preview, so -w holds no surprises."""
-        config = _make_config(tmp_path, {}, {"deny": ["rm"], "ask": []})
+        config = _make_config(tmp_path, {"commands": {"deny": ["rm"]}})
         claude_dir = tmp_path / ".claude"
         claude_dir.mkdir()
         (claude_dir / "settings.json").write_text("{broken")
@@ -544,20 +626,18 @@ class TestGenerate:
         assert f"{claude_dir / 'settings.json'} is not valid JSON" in result.stderr
         assert (claude_dir / "settings.json").read_text() == "{broken"
 
-    def test_generate_all_agents(
-        self, srt_file: Path, bash_rules_file: Path, config_toml_file: Path
-    ) -> None:
-        result = runner.invoke(app, ["-c", str(config_toml_file), "generate"])
+    def test_generate_all_agents(self, config_file: Path) -> None:
+        result = runner.invoke(app, ["-c", str(config_file), "generate"])
         assert result.exit_code == 0, result.output
         # Should produce valid output (JSON for claude at minimum)
         assert "permissions" in result.output
 
     def test_generate_without_write_says_as_info_that_nothing_was_written(
-        self, srt_file: Path, bash_rules_file: Path, config_toml_file: Path
+        self, config_file: Path
     ) -> None:
         result = runner.invoke(
             app,
-            ["-c", str(config_toml_file), "generate", "claude"],
+            ["-c", str(config_file), "generate", "claude"],
             env={"NO_COLOR": None},
             color=True,
         )
@@ -574,26 +654,20 @@ class TestGenerate:
         assert json.loads(result.stdout)["permissions"]
 
     def test_generate_with_write_does_not_warn_about_nothing_written(
-        self,
-        srt_file: Path,
-        bash_rules_file: Path,
-        config_toml_file: Path,
-        claude_settings_file: Path,
+        self, config_file: Path
     ) -> None:
         result = runner.invoke(
-            app, ["-c", str(config_toml_file), "generate", "claude", "--write"]
+            app, ["-c", str(config_file), "generate", "claude", "--write"]
         )
 
         assert result.exit_code == 0, result.output
         assert "nothing written" not in result.output
         assert "nothing written" not in result.stderr
 
-    def test_generate_has_no_dry_run_option(
-        self, srt_file: Path, bash_rules_file: Path, config_toml_file: Path
-    ) -> None:
+    def test_generate_has_no_dry_run_option(self, config_file: Path) -> None:
         """The preview is the dry run; a second spelling was a no-op trap."""
         result = runner.invoke(
-            app, ["-c", str(config_toml_file), "generate", "claude", "-n"]
+            app, ["-c", str(config_file), "generate", "claude", "-n"]
         )
 
         assert result.exit_code == 2
@@ -618,36 +692,60 @@ class TestGenerate:
         help_text = _help_text("generate")
 
         assert "Staging builds in memory the exact files -w writes" in help_text
-        assert "only reads" in help_text
+        assert "merged into its existing file" in help_text
 
-    def test_generate_help_says_write_also_rewrites_canonical_for_any_agent(
+    def test_generate_help_says_write_rewrites_the_policy_but_only_named_targets(
         self,
     ) -> None:
-        """`generate copilot -w` rewriting ~/.srt-settings.json must not surprise."""
+        """`generate copilot -w` rewriting the srt settings would surprise."""
         help_text = _help_text("generate")
 
-        assert "whichever agent is named" in help_text
-        assert "translated from the canonical config" in help_text
+        assert "write the compiled policy (policy_output)" in help_text
+        assert "srt is a target like the agents" in help_text
+        assert "does not rewrite the srt settings" in help_text
 
-    def test_generate_missing_source_exits_1(self, tmp_path: Path) -> None:
+    def test_generate_missing_fragment_exits_1(self, tmp_path: Path) -> None:
         config = tmp_path / "config.toml"
         config.write_text(
-            '[sources]\nsrt = "/nonexistent/srt.json"\n'
-            'bash_rules = "/nonexistent/bash.json"\n'
+            "schema_version = 2\n"
+            'default_profile = "default"\n'
+            "[fragments.base]\n"
+            'path = "/nonexistent/base.jsonc"\n'
+            "[profiles.default]\n"
+            'fragments = ["base"]\n'
         )
         result = runner.invoke(app, ["-c", str(config), "generate", "claude"])
         assert result.exit_code == 1
+        assert "/nonexistent/base.jsonc" in result.stderr
 
-    def test_generate_with_custom_config(
-        self, srt_file: Path, bash_rules_file: Path, config_toml_file: Path
+    def test_generate_with_a_4x_config_names_twsrt_migrate(
+        self, tmp_path: Path
     ) -> None:
-        result = runner.invoke(app, ["-c", str(config_toml_file), "generate", "claude"])
+        """FR-071: a schema-1 file fails with the way forward."""
+        config = tmp_path / "config.toml"
+        config.write_text(
+            "schema_version = 1\n"
+            'default_profile = "default"\n'
+            "[sources.srt]\n"
+            'output = "srt-settings.json"\n'
+            "[sources.srt.fragments.base]\n"
+            'path = "srt/base.jsonc"\n'
+            "[profiles.default]\n"
+            'srt = ["base"]\n'
+        )
+
+        result = runner.invoke(app, ["-c", str(config), "generate", "claude"])
+
+        assert result.exit_code == 1
+        assert "twsrt migrate" in result.stderr
+        assert not (tmp_path / "policy.json").exists()
+
+    def test_generate_with_custom_config(self, config_file: Path) -> None:
+        result = runner.invoke(app, ["-c", str(config_file), "generate", "claude"])
         assert result.exit_code == 0
 
-    def test_generate_codex_previews_config_and_rules(
-        self, config_toml_file: Path
-    ) -> None:
-        result = runner.invoke(app, ["-c", str(config_toml_file), "generate", "codex"])
+    def test_generate_codex_previews_config_and_rules(self, config_file: Path) -> None:
+        result = runner.invoke(app, ["-c", str(config_file), "generate", "codex"])
 
         assert result.exit_code == 0, result.output
         assert 'default_permissions = "twsrt"' in result.output
@@ -656,11 +754,11 @@ class TestGenerate:
         assert "sandbox_mode" in result.output
 
     def test_generate_codex_write_uses_configured_user_targets(
-        self, config_toml_file: Path, tmp_path: Path
+        self, config_file: Path, tmp_path: Path
     ) -> None:
         result = runner.invoke(
             app,
-            ["-c", str(config_toml_file), "generate", "codex", "--write"],
+            ["-c", str(config_file), "generate", "codex", "--write"],
         )
 
         assert result.exit_code == 0, result.output
@@ -674,9 +772,7 @@ class TestGenerate:
     def test_generate_codex_without_rules_target_writes_config_only(
         self, tmp_path: Path
     ) -> None:
-        config = _make_config(
-            tmp_path, {"enabled": True}, {"deny": ["rm"]}, targets=False
-        )
+        config = _make_config(tmp_path, {"commands": {"deny": ["rm"]}}, targets=False)
         codex_config = tmp_path / ".codex" / "config.toml"
         config.write_text(
             config.read_text() + "\n[targets]\n" + f'codex_config = "{codex_config}"\n'
@@ -694,83 +790,37 @@ class TestGenerate:
         assert "codex: no drift" in diff_result.output
 
     def test_generate_codex_preview_does_not_write(
-        self, config_toml_file: Path, tmp_path: Path
+        self, config_file: Path, tmp_path: Path
     ) -> None:
         result = runner.invoke(
             app,
             [
                 "-c",
-                str(config_toml_file),
+                str(config_file),
                 "generate",
                 "codex",
             ],
         )
 
         assert result.exit_code == 0, result.output
-        assert "Would write canonical:" in result.stderr
-        assert "Would write agent target:" in result.stderr
+        assert "Would write policy:" in result.stderr
+        assert "Would write target:" in result.stderr
         assert not (tmp_path / ".codex" / "config.toml").exists()
+        assert not (config_file.parent / "policy.json").exists()
 
 
 # --- US1 Acceptance Scenario Integration Tests ---
-
-
-def _make_config(
-    tmp_path: Path, srt: dict, bash_rules: dict | None = None, targets: bool = True
-) -> Path:
-    """Helper: write SRT + bash_rules + config.toml, return config path.
-
-    targets=True configures every agent under tmp_path; pass False when the
-    test appends its own [targets] table.
-    """
-    srt_file = tmp_path / "srt.jsonc"
-    srt_file.write_text(json.dumps(srt))
-
-    twsrt_dir = tmp_path / "config" / "twsrt"
-    twsrt_dir.mkdir(parents=True)
-    br_file = twsrt_dir / "bash-rules.jsonc"
-    br_file.write_text(json.dumps(bash_rules or {"deny": [], "ask": []}))
-
-    config = twsrt_dir / "config.toml"
-    config.write_text(
-        "schema_version = 1\n"
-        'default_profile = "default"\n'
-        "[sources.srt]\n"
-        f'output = "{tmp_path / ".srt-settings.json"}"\n'
-        "[sources.srt.fragments.base]\n"
-        f'path = "{srt_file}"\n'
-        "[sources.bash]\n"
-        f'output = "{twsrt_dir / "bash-rules.json"}"\n'
-        "[sources.bash.fragments.base]\n"
-        f'path = "{br_file}"\n'
-        "[profiles.default]\n"
-        'srt = ["base"]\n'
-        'bash = ["base"]\n'
-    )
-    if targets:
-        config.write_text(
-            config.read_text()
-            + "[targets]\n"
-            + f'claude_settings = "{tmp_path / ".claude" / "settings.json"}"\n'
-            + f'copilot_output = "{tmp_path / "copilot-flags.txt"}"\n'
-            + f'codex_config = "{tmp_path / ".codex" / "config.toml"}"\n'
-        )
-    return config
 
 
 class TestUS1AcceptanceScenarios:
     """All 7 acceptance scenarios from spec.md US1."""
 
     def test_scenario_1_deny_read_all_file_tools(self, tmp_path: Path) -> None:
-        """denyRead generates deny for reading and editing (Edit covers all file-editing tools)."""
-        srt = {
-            "filesystem": {
-                "denyRead": ["~/.aws", "~/.ssh"],
-            },
-        }
-        config = _make_config(tmp_path, srt)
+        """read.deny generates deny for reading and editing (Edit covers all file-editing tools)."""
+        fragment = {"filesystem": {"read": {"deny": ["~/.aws", "~/.ssh"]}}}
+        config = _make_config(tmp_path, fragment)
         result = runner.invoke(app, ["-c", str(config), "generate", "claude"])
-        assert result.exit_code == 0
+        assert result.exit_code == 0, result.output
         output = json.loads(result.stdout)
         deny = output["permissions"]["deny"]
         for path in ["~/.aws", "~/.ssh"]:
@@ -788,17 +838,13 @@ class TestUS1AcceptanceScenarios:
     def test_scenario_2_allow_write_becomes_edit_allow_rules(
         self, tmp_path: Path
     ) -> None:
-        """ADR 0002: allowWrite → Edit allow rules; no raw sandbox path."""
-        srt = {
-            "filesystem": {
-                "allowWrite": [".", "/tmp"],
-            },
-        }
-        config = _make_config(tmp_path, srt)
+        """ADR 0002: write.allow → Edit allow rules; no raw sandbox path."""
+        fragment = {"filesystem": {"write": {"allow": [".", "/tmp"]}}}
+        config = _make_config(tmp_path, fragment)
         result = runner.invoke(app, ["-c", str(config), "generate", "claude"])
-        assert result.exit_code == 0
+        assert result.exit_code == 0, result.output
         output = json.loads(result.stdout)
-        # Only the always write-denied policy files; allowWrite adds no deny.
+        # Only the always write-denied policy files; write.allow adds no deny.
         policy = load_config(config).policy_files
         assert [
             rule
@@ -814,15 +860,11 @@ class TestUS1AcceptanceScenarios:
         assert output["sandbox"]["filesystem"]["allowWrite"] == []
 
     def test_scenario_3_allowed_domains(self, tmp_path: Path) -> None:
-        """allowedDomains → WebFetch allow + sandbox.network."""
-        srt = {
-            "network": {
-                "allowedDomains": ["github.com", "*.github.com"],
-            },
-        }
-        config = _make_config(tmp_path, srt)
+        """network.allow → WebFetch allow + sandbox.network."""
+        fragment = {"network": {"allow": ["github.com", "*.github.com"]}}
+        config = _make_config(tmp_path, fragment)
         result = runner.invoke(app, ["-c", str(config), "generate", "claude"])
-        assert result.exit_code == 0
+        assert result.exit_code == 0, result.output
         output = json.loads(result.stdout)
         allow = output["permissions"]["allow"]
         assert "WebFetch(domain:github.com)" in allow
@@ -832,12 +874,11 @@ class TestUS1AcceptanceScenarios:
         assert "*.github.com" in domains
 
     def test_scenario_4_bash_deny(self, tmp_path: Path) -> None:
-        """Bash deny → Bash(cmd) + Bash(cmd *) in deny."""
-        srt = {}
-        bash_rules = {"deny": ["rm", "sudo", "git push --force"], "ask": []}
-        config = _make_config(tmp_path, srt, bash_rules)
+        """commands.deny → Bash(cmd) + Bash(cmd *) in deny."""
+        fragment = {"commands": {"deny": ["rm", "sudo", "git push --force"]}}
+        config = _make_config(tmp_path, fragment)
         result = runner.invoke(app, ["-c", str(config), "generate", "claude"])
-        assert result.exit_code == 0
+        assert result.exit_code == 0, result.output
         output = json.loads(result.stdout)
         deny = output["permissions"]["deny"]
         assert "Bash(rm)" in deny
@@ -848,12 +889,11 @@ class TestUS1AcceptanceScenarios:
         assert "Bash(git push --force *)" in deny
 
     def test_scenario_5_bash_ask(self, tmp_path: Path) -> None:
-        """Bash ask → Bash(cmd) + Bash(cmd *) in ask."""
-        srt = {}
-        bash_rules = {"deny": [], "ask": ["git push", "git commit", "pip install"]}
-        config = _make_config(tmp_path, srt, bash_rules)
+        """commands.ask → Bash(cmd) + Bash(cmd *) in ask."""
+        fragment = {"commands": {"ask": ["git push", "git commit", "pip install"]}}
+        config = _make_config(tmp_path, fragment)
         result = runner.invoke(app, ["-c", str(config), "generate", "claude"])
-        assert result.exit_code == 0
+        assert result.exit_code == 0, result.output
         output = json.loads(result.stdout)
         ask = output["permissions"]["ask"]
         assert "Bash(git push)" in ask
@@ -864,15 +904,11 @@ class TestUS1AcceptanceScenarios:
         assert "Bash(pip install *)" in ask
 
     def test_scenario_6_deny_write(self, tmp_path: Path) -> None:
-        """denyWrite → Edit in deny (no Read, no Write, no MultiEdit)."""
-        srt = {
-            "filesystem": {
-                "denyWrite": ["**/.env", "**/*.pem"],
-            },
-        }
-        config = _make_config(tmp_path, srt)
+        """write.deny → Edit in deny (no Read, no Write, no MultiEdit)."""
+        fragment = {"filesystem": {"write": {"deny": ["**/.env", "**/*.pem"]}}}
+        config = _make_config(tmp_path, fragment)
         result = runner.invoke(app, ["-c", str(config), "generate", "claude"])
-        assert result.exit_code == 0
+        assert result.exit_code == 0, result.output
         output = json.loads(result.stdout)
         deny = output["permissions"]["deny"]
         assert "Edit(**/.env)" in deny
@@ -884,16 +920,12 @@ class TestUS1AcceptanceScenarios:
 
     def test_scenario_7_selective_merge(self, tmp_path: Path) -> None:
         """Selective merge preserves hooks, mcp__, blanket allows."""
-        srt = {
-            "filesystem": {
-                "denyRead": ["**/.secret"],
-            },
-            "network": {
-                "allowedDomains": ["github.com"],
-            },
+        fragment = {
+            "filesystem": {"read": {"deny": ["**/.secret"]}},
+            "network": {"allow": ["github.com"]},
+            "commands": {"deny": ["rm"], "ask": ["git push"]},
         }
-        bash_rules = {"deny": ["rm"], "ask": ["git push"]}
-        config = _make_config(tmp_path, srt, bash_rules, targets=False)
+        config = _make_config(tmp_path, fragment, targets=False)
 
         # Create existing settings.json with hooks, mcp, blanket allows
         settings_path = tmp_path / ".claude" / "settings.json"
@@ -928,7 +960,7 @@ class TestUS1AcceptanceScenarios:
         result = runner.invoke(
             app, ["-c", str(config), "generate", "claude", "--write"]
         )
-        assert result.exit_code == 0
+        assert result.exit_code == 0, result.output
 
         merged = json.loads(settings_path.read_text())
         # deny/ask fully replaced
@@ -962,7 +994,9 @@ class TestClaudeSettingsFile:
     def test_a_fresh_write_creates_a_regular_settings_json(
         self, tmp_path: Path
     ) -> None:
-        config = _make_config(tmp_path, {}, {"deny": ["rm"], "ask": ["git push"]})
+        config = _make_config(
+            tmp_path, {"commands": {"deny": ["rm"], "ask": ["git push"]}}
+        )
 
         result = runner.invoke(app, ["-c", str(config), "generate", "claude", "-w"])
 
@@ -977,7 +1011,7 @@ class TestClaudeSettingsFile:
     def test_a_write_keeps_what_claude_code_and_the_user_put_into_the_file(
         self, tmp_path: Path
     ) -> None:
-        config = _make_config(tmp_path, {}, {"deny": ["rm"], "ask": []})
+        config = _make_config(tmp_path, {"commands": {"deny": ["rm"]}})
         settings = tmp_path / ".claude" / "settings.json"
         settings.parent.mkdir()
         settings.write_text(
@@ -1004,7 +1038,9 @@ class TestClaudeSettingsFile:
         self, tmp_path: Path
     ) -> None:
         """Migration: settings.json -> settings.yolo.json was written by twsrt 3.x."""
-        config = _make_config(tmp_path, {}, {"deny": ["rm"], "ask": ["git push"]})
+        config = _make_config(
+            tmp_path, {"commands": {"deny": ["rm"], "ask": ["git push"]}}
+        )
         claude_dir = tmp_path / ".claude"
         claude_dir.mkdir()
         yolo = claude_dir / "settings.yolo.json"
@@ -1024,7 +1060,7 @@ class TestClaudeSettingsFile:
         assert yolo.read_text() == yolo_before
 
     def test_a_dangling_symlink_counts_as_a_missing_file(self, tmp_path: Path) -> None:
-        config = _make_config(tmp_path, {}, {"deny": ["rm"], "ask": []})
+        config = _make_config(tmp_path, {"commands": {"deny": ["rm"]}})
         settings = tmp_path / ".claude" / "settings.json"
         settings.parent.mkdir()
         settings.symlink_to("settings.gone.json")
@@ -1039,7 +1075,7 @@ class TestClaudeSettingsFile:
         self, tmp_path: Path
     ) -> None:
         """twsrt 3.x compared the mode named on the command line and missed this."""
-        config = _make_config(tmp_path, {}, {"deny": ["rm"], "ask": []})
+        config = _make_config(tmp_path, {"commands": {"deny": ["rm"]}})
         runner.invoke(app, ["-c", str(config), "generate", "claude", "-w"])
         settings = tmp_path / ".claude" / "settings.json"
         document = json.loads(settings.read_text())
@@ -1053,7 +1089,8 @@ class TestClaudeSettingsFile:
 
     def test_diff_is_clean_right_after_a_write(self, tmp_path: Path) -> None:
         config = _make_config(
-            tmp_path, {"network": {"allowedDomains": ["a.com"]}}, {"deny": ["rm"]}
+            tmp_path,
+            {"network": {"allow": ["a.com"]}, "commands": {"deny": ["rm"]}},
         )
         runner.invoke(app, ["-c", str(config), "generate", "claude", "-w"])
 
@@ -1067,35 +1104,34 @@ class TestUS2AcceptanceScenarios:
     """Acceptance scenarios from spec.md US2 (Copilot CLI)."""
 
     def test_copilot_deny_flags(self, tmp_path: Path) -> None:
-        """Bash deny → --deny-tool flags."""
-        srt = {}
-        bash_rules = {"deny": ["rm", "sudo"], "ask": []}
-        config = _make_config(tmp_path, srt, bash_rules)
+        """commands.deny → --deny-tool flags."""
+        config = _make_config(tmp_path, {"commands": {"deny": ["rm", "sudo"]}})
         result = runner.invoke(app, ["-c", str(config), "generate", "copilot"])
-        assert result.exit_code == 0
+        assert result.exit_code == 0, result.output
         assert "--deny-tool 'shell(rm)'" in result.output
         assert "--deny-tool 'shell(sudo)'" in result.output
 
-    def test_copilot_lossy_ask_warning(self, tmp_path: Path) -> None:
-        """Bash ask → --deny-tool with warning on stderr."""
-        srt = {}
-        bash_rules = {"deny": [], "ask": ["git push"]}
-        config = _make_config(tmp_path, srt, bash_rules)
+    def test_copilot_lossy_ask_finding(self, tmp_path: Path) -> None:
+        """commands.ask → --deny-tool, reported as a lossy-safe finding on stderr."""
+        config = _make_config(tmp_path, {"commands": {"ask": ["git push"]}})
         result = runner.invoke(app, ["-c", str(config), "generate", "copilot"])
-        assert result.exit_code == 0
-        assert "--deny-tool 'shell(git push)'" in result.output
+        assert result.exit_code == 0, result.output
+        assert "--deny-tool 'shell(git push)'" in result.stdout
+        finding = next(
+            line for line in result.stderr.splitlines() if "command-ask-as-deny" in line
+        )
+        assert "lossy-safe" in finding
+        assert "git push" in finding
 
     def test_generate_all_includes_both_agents(self, tmp_path: Path) -> None:
         """twsrt generate (all) includes both Claude and Copilot output."""
-        srt = {
-            "network": {
-                "allowedDomains": ["github.com"],
-            },
+        fragment = {
+            "network": {"allow": ["github.com"]},
+            "commands": {"deny": ["rm"]},
         }
-        bash_rules = {"deny": ["rm"], "ask": []}
-        config = _make_config(tmp_path, srt, bash_rules)
+        config = _make_config(tmp_path, fragment)
         result = runner.invoke(app, ["-c", str(config), "generate"])
-        assert result.exit_code == 0
+        assert result.exit_code == 0, result.output
         # Should show headers for both agents
         assert "--- claude ---" in result.output
         assert "--- copilot ---" in result.output
@@ -1105,71 +1141,40 @@ class TestUS2AcceptanceScenarios:
 
 
 def _make_config_with_targets(
-    tmp_path: Path,
-    srt: dict,
-    bash_rules: dict | None = None,
+    tmp_path: Path, fragment: dict | None = None
 ) -> tuple[Path, Path, Path]:
-    """Helper: write SRT + bash_rules + config + targets, return (config, claude_target, copilot_target)."""
-    srt_file = tmp_path / "srt.jsonc"
-    srt_file.write_text(json.dumps(srt))
+    """Config with Claude and Copilot targets and a current compiled policy.
 
-    twsrt_dir = tmp_path / "config" / "twsrt"
-    twsrt_dir.mkdir(parents=True)
-    br_file = twsrt_dir / "bash-rules.jsonc"
-    br_file.write_text(json.dumps(bash_rules or {"deny": [], "ask": []}))
-    (twsrt_dir / "bash-rules.json").write_text(
-        json.dumps(bash_rules or {"deny": [], "ask": []})
-    )
-
+    Returns (config, claude_target, copilot_target); neither target file is
+    written. The compiled policy is: `show` prints exactly what `generate -w`
+    writes to policy_output, so `diff` reports `policy: no drift`.
+    """
+    config = _make_config(tmp_path, fragment, targets=False)
     claude_target = tmp_path / ".claude" / "settings.json"
     claude_target.parent.mkdir(parents=True)
-
     copilot_target = tmp_path / "copilot-flags.txt"
-
-    config_file = twsrt_dir / "config.toml"
-    config_file.write_text(
-        "schema_version = 1\n"
-        'default_profile = "default"\n'
-        "[sources.srt]\n"
-        f'output = "{tmp_path / ".srt-settings.json"}"\n'
-        "[sources.srt.fragments.base]\n"
-        f'path = "{srt_file}"\n'
-        "[sources.bash]\n"
-        f'output = "{twsrt_dir / "bash-rules.json"}"\n'
-        "[sources.bash.fragments.base]\n"
-        f'path = "{br_file}"\n'
-        "[profiles.default]\n"
-        'srt = ["base"]\n'
-        'bash = ["base"]\n'
-        f'[targets]\nclaude_settings = "{claude_target}"\n'
-        f'copilot_output = "{copilot_target}"\n'
+    config.write_text(
+        config.read_text()
+        + f'[targets]\nclaude_settings = "{claude_target}"\n'
+        + f'copilot_output = "{copilot_target}"\n'
     )
-    # The compiled document, not the fragment verbatim: compilation adds
-    # write denies (denyRead, policy files), and a raw copy would drift.
-    shown = runner.invoke(app, ["-c", str(config_file), "show", "srt"])
+    shown = runner.invoke(app, ["-c", str(config), "show"])
     assert shown.exit_code == 0, shown.output
-    (tmp_path / ".srt-settings.json").write_text(shown.stdout)
-    return config_file, claude_target, copilot_target
-
-
-def _policy_write_denies(config: Path) -> list[SecurityRule]:
-    """The write denies every compile adds: config.toml and every [sources] path."""
-    return [
-        SecurityRule(Scope.WRITE, Action.DENY, str(path), Source.SRT_FILESYSTEM)
-        for path in load_config(config).policy_files
-    ]
+    (config.parent / "policy.json").write_text(shown.stdout)
+    return config, claude_target, copilot_target
 
 
 def _policy_edit_denies(config: Path) -> list[str]:
-    """Claude's form of _policy_write_denies; every policy file exists here."""
-    return [f"Edit(/{rule.pattern})" for rule in _policy_write_denies(config)]
+    """Claude's Edit deny for every policy file each compile write-denies:
+    config.toml, every fragment and policy_output (FR-037)."""
+    return [f"Edit(/{path})" for path in load_config(config).policy_files]
 
 
 class TestDiffCommand:
     def test_diff_all_skips_codex_when_targets_are_not_configured(
         self, tmp_path: Path
     ) -> None:
-        config = _make_config(tmp_path, {"enabled": True}, targets=False)
+        config = _make_config(tmp_path, targets=False)
         claude_target = tmp_path / ".claude" / "settings.json"
         copilot_target = tmp_path / "copilot-flags.txt"
         config.write_text(
@@ -1200,7 +1205,7 @@ class TestDiffCommand:
         assert "Info: codex skipped" in result.stderr
 
     def test_diff_codex_no_drift_exits_0(self, tmp_path: Path) -> None:
-        config = _make_config(tmp_path, {"enabled": True}, targets=False)
+        config = _make_config(tmp_path, targets=False)
         codex_config = tmp_path / ".codex" / "config.toml"
         codex_rules = tmp_path / ".codex" / "rules" / "twsrt.rules"
         config.write_text(
@@ -1218,10 +1223,10 @@ class TestDiffCommand:
 
         assert result.exit_code == 0, result.output
         assert "codex: no drift" in result.output
-        assert "sandbox_mode" in result.output
+        assert "Codex execution rules apply only" in result.stderr
 
     def test_diff_codex_missing_rules_exits_2(self, tmp_path: Path) -> None:
-        config = _make_config(tmp_path, {"enabled": True}, targets=False)
+        config = _make_config(tmp_path, targets=False)
         codex_config = tmp_path / ".codex" / "config.toml"
         codex_config.parent.mkdir(parents=True)
         codex_config.write_text("")
@@ -1239,12 +1244,8 @@ class TestDiffCommand:
         assert str(codex_rules) in result.output
 
     def test_diff_claude_with_drift_exits_1(self, tmp_path: Path) -> None:
-        srt = {
-            "filesystem": {
-                "denyRead": ["**/.aws", "**/.kube"],
-            },
-        }
-        config, claude_target, _ = _make_config_with_targets(tmp_path, srt)
+        fragment = {"filesystem": {"read": {"deny": ["**/.aws", "**/.kube"]}}}
+        config, claude_target, _ = _make_config_with_targets(tmp_path, fragment)
         # Write existing with only .aws rules (missing .kube)
         existing = {
             "permissions": {
@@ -1263,12 +1264,12 @@ class TestDiffCommand:
 
         result = runner.invoke(app, ["-c", str(config), "diff", "claude"])
         assert result.exit_code == 1
-        assert "missing" in result.output.lower() or ".kube" in result.output
+        assert "Read(**/.kube)" in result.output
 
     def test_diff_no_drift_exits_0(self, tmp_path: Path) -> None:
-        srt = {}
-        bash_rules = {"deny": ["rm"], "ask": []}
-        config, claude_target, _ = _make_config_with_targets(tmp_path, srt, bash_rules)
+        config, claude_target, _ = _make_config_with_targets(
+            tmp_path, {"commands": {"deny": ["rm"]}}
+        )
         # Write existing that matches (incl. the managed-empty deny lists)
         existing = {
             "permissions": {
@@ -1291,11 +1292,10 @@ class TestDiffCommand:
         claude_target.write_text(json.dumps(existing))
 
         result = runner.invoke(app, ["-c", str(config), "diff", "claude"])
-        assert result.exit_code == 0
+        assert result.exit_code == 0, result.output
 
     def test_diff_missing_target_exits_2(self, tmp_path: Path) -> None:
-        srt = {}
-        config, claude_target, _ = _make_config_with_targets(tmp_path, srt)
+        config, claude_target, _ = _make_config_with_targets(tmp_path)
         # Don't create claude_target file
 
         result = runner.invoke(app, ["-c", str(config), "diff", "claude"])
@@ -1308,13 +1308,11 @@ class TestDiffCommand:
 class TestUS3AcceptanceScenarios:
     def test_drift_detected_with_missing_and_extra(self, tmp_path: Path) -> None:
         """Place a known-drifted settings.json, verify specific missing/extra."""
-        srt = {
-            "filesystem": {
-                "denyRead": ["**/.aws", "**/.kube"],
-            },
+        fragment = {
+            "filesystem": {"read": {"deny": ["**/.aws", "**/.kube"]}},
+            "commands": {"deny": ["rm"]},
         }
-        bash_rules = {"deny": ["rm"], "ask": []}
-        config, claude_target, _ = _make_config_with_targets(tmp_path, srt, bash_rules)
+        config, claude_target, _ = _make_config_with_targets(tmp_path, fragment)
         # Existing has .aws + docker but NOT .kube
         existing = {
             "permissions": {
@@ -1343,9 +1341,9 @@ class TestUS3AcceptanceScenarios:
     def test_drift_lists_bare_entries_under_a_target_header_and_one_legend(
         self, tmp_path: Path
     ) -> None:
-        srt = {}
-        bash_rules = {"deny": ["rm"], "ask": []}
-        config, claude_target, _ = _make_config_with_targets(tmp_path, srt, bash_rules)
+        config, claude_target, _ = _make_config_with_targets(
+            tmp_path, {"commands": {"deny": ["rm"]}}
+        )
         # Bash(rm *) is missing, Bash(docker run:*) is extra.
         existing = {
             "permissions": {
@@ -1375,18 +1373,19 @@ class TestUS3AcceptanceScenarios:
 
         assert result.exit_code == 1
         # The header names the drifted file; entries carry no per-line legend.
-        assert result.stdout.splitlines()[2:] == [
+        assert result.stdout.splitlines() == [
+            "policy: no drift",
             f"claude: 1 missing, 1 extra  {claude_target}",
             "  + Bash(rm *)",
             "  - Bash(docker run:*)",
             "",
-            "+ missing from target   - in target, not in sources",
+            "+ missing from target   - in target, not in the policy",
         ]
 
     def test_no_drift_prints_no_legend(self, tmp_path: Path) -> None:
-        srt = {}
-        bash_rules = {"deny": ["rm"], "ask": []}
-        config, claude_target, _ = _make_config_with_targets(tmp_path, srt, bash_rules)
+        config, claude_target, _ = _make_config_with_targets(
+            tmp_path, {"commands": {"deny": ["rm"]}}
+        )
         existing = {
             "permissions": {
                 "deny": ["Bash(rm)", "Bash(rm *)", *_policy_edit_denies(config)],
@@ -1413,9 +1412,9 @@ class TestUS3AcceptanceScenarios:
         assert "missing from target" not in result.stdout
 
     def test_no_drift_reports_clean(self, tmp_path: Path) -> None:
-        srt = {}
-        bash_rules = {"deny": ["rm"], "ask": []}
-        config, claude_target, _ = _make_config_with_targets(tmp_path, srt, bash_rules)
+        config, claude_target, _ = _make_config_with_targets(
+            tmp_path, {"commands": {"deny": ["rm"]}}
+        )
         existing = {
             "permissions": {
                 "deny": ["Bash(rm)", "Bash(rm *)", *_policy_edit_denies(config)],
@@ -1437,12 +1436,12 @@ class TestUS3AcceptanceScenarios:
         claude_target.write_text(json.dumps(existing))
 
         result = runner.invoke(app, ["-c", str(config), "diff", "claude"])
-        assert result.exit_code == 0
-        assert "no drift" in result.output.lower()
+        assert result.exit_code == 0, result.output
+        assert "policy: no drift" in result.output
+        assert "claude: no drift" in result.output
 
     def test_missing_target_file_exits_2(self, tmp_path: Path) -> None:
-        srt = {}
-        config, _, copilot_target = _make_config_with_targets(tmp_path, srt)
+        config, _, copilot_target = _make_config_with_targets(tmp_path)
         # Don't create copilot_target
 
         result = runner.invoke(app, ["-c", str(config), "diff", "copilot"])
@@ -1523,7 +1522,7 @@ class TestEditBash:
     def test_edit_bash_calls_editor_with_bash_path(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """T008: edit bash opens file in editor."""
+        """T008: config --init writes the starter fragment and opens config.toml."""
         config = tmp_path / "config.toml"
         monkeypatch.setenv("EDITOR", "test-editor")
 
@@ -1532,7 +1531,7 @@ class TestEditBash:
             result = runner.invoke(app, ["-c", str(config), "config", "--init"])
 
         assert result.exit_code == 0
-        assert (tmp_path / "bash/base.jsonc").exists()
+        assert (tmp_path / "policy/base.jsonc").exists()
         mock_sub.run.assert_called_once_with(["test-editor", str(config)])
 
     def test_edit_bash_missing_file_exits_1(self, tmp_path: Path) -> None:
@@ -1550,9 +1549,8 @@ class TestRemovedCommands:
     """The obsolete bootstrap command stays removed.
 
     The sibling guard for `edit` is gone: `edit` is back, but inverted. The
-    removed one opened the generated outputs (config.srt_path,
-    config.bash_rules_path); TestEdit covers the replacement, which opens the
-    source fragments a profile selects.
+    removed one opened the generated outputs; TestEdit covers the
+    replacement, which opens the policy fragments a profile selects.
     """
 
     def test_init_is_not_a_command(self) -> None:
@@ -1567,13 +1565,14 @@ class TestRemovedCommands:
         assert "No such option" in result.output
 
 
-# --- Agents are opt-in: a missing [targets] key means "not configured" ---
+# --- Targets are opt-in: a missing [targets] key means "not configured" ---
 
 
 def _make_config_for_agents(tmp_path: Path, *agents: str) -> Path:
-    """Config whose [targets] configures exactly the named agents."""
-    config = _make_config(tmp_path, {}, {"deny": ["rm"], "ask": []}, targets=False)
+    """Config whose [targets] configures exactly the named targets."""
+    config = _make_config(tmp_path, {"commands": {"deny": ["rm"]}}, targets=False)
     keys = {
+        "srt": f'srt_settings = "{tmp_path / ".srt-settings.json"}"',
         "claude": f'claude_settings = "{tmp_path / ".claude" / "settings.json"}"',
         "copilot": f'copilot_output = "{tmp_path / "copilot-flags.txt"}"',
         "codex": f'codex_config = "{tmp_path / ".codex" / "config.toml"}"',
@@ -1587,6 +1586,7 @@ class TestUnconfiguredAgents:
     @pytest.mark.parametrize(
         ("agent", "key"),
         [
+            ("srt", "srt_settings"),
             ("claude", "claude_settings"),
             # Either key configures Copilot (FR-026), so the note names both.
             ("copilot", "copilot_output or copilot_settings"),
@@ -1597,8 +1597,8 @@ class TestUnconfiguredAgents:
     def test_naming_an_unconfigured_agent_is_info_not_an_error(
         self, tmp_path: Path, agent: str, key: str, write: bool
     ) -> None:
-        """Agents are optional: naming an absent one skips it, exit 0, for
-        every agent, preview or write. No agent output is produced."""
+        """Targets are optional: naming an absent one skips it, exit 0, for
+        every target, preview or write. No target output is produced."""
         config = _make_config_for_agents(tmp_path)
         argv = ["-c", str(config), "generate", agent] + (["-w"] if write else [])
 
@@ -1622,6 +1622,7 @@ class TestUnconfiguredAgents:
         assert json.loads(result.stdout)["permissions"]["deny"]
         assert "--deny-tool" not in result.stdout
         assert "default_permissions" not in result.stdout
+        assert "Info: srt skipped" in result.stderr
         assert "Info: copilot skipped" in result.stderr
         assert "Info: codex skipped" in result.stderr
 
@@ -1642,9 +1643,10 @@ class TestUnconfiguredAgents:
         assert (tmp_path / ".codex" / "config.toml").exists()
         assert not (tmp_path / ".claude").exists()
         assert not (tmp_path / "copilot-flags.txt").exists()
+        assert not (tmp_path / ".srt-settings.json").exists()
         assert not (tmp_path / "home").exists()
 
-    def test_generate_all_without_any_agent_writes_only_canonical(
+    def test_generate_all_without_any_target_writes_only_the_compiled_policy(
         self, tmp_path: Path
     ) -> None:
         config = _make_config_for_agents(tmp_path)
@@ -1657,13 +1659,14 @@ class TestUnconfiguredAgents:
 
         assert result.exit_code == 0, result.output
         assert result.stdout == ""
-        assert "Info: no agent targets set" in result.stderr
-        assert "only the canonical outputs" in result.stderr
+        assert "Info: no targets set in [targets]" in result.stderr
+        assert "only the compiled policy is handled" in result.stderr
         assert "Error" not in result.stderr
-        assert (tmp_path / ".srt-settings.json").exists()
+        assert (config.parent / "policy.json").exists()
+        assert not (tmp_path / ".srt-settings.json").exists()
         assert not (tmp_path / "home").exists()
 
-    def test_generate_all_preview_without_any_agent_prints_nothing(
+    def test_generate_all_preview_without_any_target_prints_nothing(
         self, tmp_path: Path
     ) -> None:
         config = _make_config_for_agents(tmp_path)
@@ -1672,7 +1675,7 @@ class TestUnconfiguredAgents:
 
         assert result.exit_code == 0, result.output
         assert result.stdout == ""
-        assert "Info: no agent targets set" in result.stderr
+        assert "Info: no targets set in [targets]" in result.stderr
 
     def test_diff_all_skips_unconfigured_agents_with_a_note(
         self, tmp_path: Path
@@ -1713,7 +1716,21 @@ class TestUnconfiguredAgents:
         assert "Info:" not in result.stderr
 
     def test_doctor_runs_without_a_claude_target(self, tmp_path: Path) -> None:
-        config = _make_config_for_agents(tmp_path)
+        # ponytail: doctor still reads the 4.x configuration until plan slice
+        # S16 ports it to schema 2; then this fixture becomes
+        # _make_config_for_agents(tmp_path) like its neighbours.
+        (tmp_path / "srt.jsonc").write_text("{}")
+        config = tmp_path / "config.toml"
+        config.write_text(
+            "schema_version = 1\n"
+            'default_profile = "default"\n'
+            "[sources.srt]\n"
+            'output = "srt-settings.json"\n'
+            "[sources.srt.fragments.base]\n"
+            'path = "srt.jsonc"\n'
+            "[profiles.default]\n"
+            'srt = ["base"]\n'
+        )
 
         result = runner.invoke(app, ["-c", str(config), "doctor"])
 
@@ -1735,6 +1752,7 @@ class TestInitMinimalConfig:
         content = self._init(tmp_path).read_text()
 
         for line in (
+            '# srt_settings = "~/.srt-settings.json"',
             '# claude_settings = "~/.claude/settings.json"',
             '# copilot_output = "copilot-flags.txt"',
             '# codex_config = "~/.codex/config.toml"',
@@ -1742,82 +1760,88 @@ class TestInitMinimalConfig:
         ):
             assert line in content
 
-    def test_the_initial_config_configures_no_agent(self, tmp_path: Path) -> None:
-        from twsrt.lib.legacy.config import load_config
-
+    def test_the_initial_config_configures_no_target(self, tmp_path: Path) -> None:
         config = load_config(self._init(tmp_path))
 
+        assert config.agent_target("srt") is None
         assert config.agent_target("claude") is None
         assert config.agent_target("copilot") is None
         assert config.agent_target("codex") is None
 
-    def test_the_initial_config_writes_canonical_outputs_next_to_itself(
+    def test_the_initial_config_writes_the_compiled_policy_next_to_itself(
         self, tmp_path: Path
     ) -> None:
         """No output key is set: nothing lands in ~ until the user opts in."""
-        from twsrt.lib.legacy.config import load_config
-
         config_path = self._init(tmp_path)
         config = load_config(config_path)
 
-        assert config.sources["srt"].output_path == (
-            config_path.parent / "srt-settings.json"
-        )
+        assert config.policy_output_path == config_path.parent / "policy.json"
 
-    def test_the_bash_source_is_commented_out_with_its_defaults(
+    def test_the_work_profile_is_commented_out_with_its_fragment(
         self, tmp_path: Path
     ) -> None:
         content = self._init(tmp_path).read_text()
 
         for line in (
-            "# [sources.bash]",
-            '# output = "bash-rules.json"',
-            "# [sources.bash.fragments.base]",
-            '# path = "bash/base.jsonc"',
-            '# bash = ["base"]',
+            "# [fragments.work]",
+            '# path = "policy/work.jsonc"',
+            "# [profiles.work]",
+            '# extends = ["default"]',
+            '# fragments = ["work"]',
         ):
             assert line in content
 
-    def test_the_initial_config_configures_no_bash_source(self, tmp_path: Path) -> None:
-        from twsrt.lib.legacy.config import load_config
-
+    def test_the_initial_config_has_only_the_base_fragment_and_default_profile(
+        self, tmp_path: Path
+    ) -> None:
         config = load_config(self._init(tmp_path))
 
-        assert set(config.sources) == {"srt"}
+        assert set(config.fragments) == {"base"}
+        assert set(config.profiles) == {"default"}
 
-    def test_uncommenting_the_bash_source_enables_it(self, tmp_path: Path) -> None:
+    def test_uncommenting_the_work_profile_enables_it(self, tmp_path: Path) -> None:
         """The commented defaults are complete: removing `# ` is all it takes."""
-        from twsrt.lib.legacy.config import load_config
-
         config_path = self._init(tmp_path)
         enabled = (
             config_path.read_text()
-            .replace("# [sources.bash]\n", "[sources.bash]\n")
             .replace(
-                "# [sources.bash.fragments.base]\n# path",
-                "[sources.bash.fragments.base]\npath",
+                '# [fragments.work]\n# path = "policy/work.jsonc"',
+                '[fragments.work]\npath = "policy/work.jsonc"',
             )
-            .replace('# bash = ["base"]', 'bash = ["base"]', 1)
+            .replace(
+                '# [profiles.work]\n# extends = ["default"]\n# fragments = ["work"]',
+                '[profiles.work]\nextends = ["default"]\nfragments = ["work"]',
+            )
         )
         config_path.write_text(enabled)
 
         config = load_config(config_path)
 
-        assert config.sources["bash"].output_path == (
-            config_path.parent / "bash-rules.json"
-        )
-        assert (config_path.parent / "bash/base.jsonc").exists()
+        assert config.fragments["work"].path == config_path.parent / "policy/work.jsonc"
+        assert config.profiles["work"].extends == ["default"]
+        assert config.profiles["work"].fragments == ["work"]
 
 
 def _make_copilot_native_config(
     tmp_path: Path, flags: bool = True, ides: tuple[str, ...] = ()
 ) -> Path:
-    """Config with the Copilot CLI settings target and optional JetBrains IDEs."""
-    srt = {
-        "filesystem": {"denyRead": ["/secrets"], "allowWrite": ["."], "denyWrite": []},
-        "network": {"allowedDomains": ["github.com"], "deniedDomains": ["evil.com"]},
+    """Config with the Copilot CLI settings target and optional JetBrains IDEs.
+
+    JetBrains Copilot has no command rules, so the `rm` deny is a lossy-unsafe
+    finding there; the config accepts it, or every JetBrains write is refused.
+    """
+    fragment = {
+        "filesystem": {"read": {"deny": ["/secrets"]}, "write": {"allow": ["."]}},
+        "network": {"allow": ["github.com"], "deny": ["evil.com"]},
+        "commands": {"deny": ["rm"]},
     }
-    config = _make_config(tmp_path, srt, {"deny": ["rm"], "ask": []}, targets=False)
+    config = _make_config(tmp_path, fragment, targets=False)
+    if ides:
+        config.write_text(
+            config.read_text()
+            + "[fidelity.accept]\n"
+            + 'copilot-jetbrains = ["command-rules-missing:rm"]\n'
+        )
     lines = f'copilot_settings = "{tmp_path / ".copilot" / "settings.json"}"\n'
     if flags:
         lines += f'copilot_output = "{tmp_path / "copilot-flags.txt"}"\n'
@@ -1855,8 +1879,13 @@ class TestCopilotNativeTargets:
         assert "settings:" not in flags
 
     def test_settings_only_config_writes_no_flags_file(self, tmp_path: Path) -> None:
-        """FR-026."""
+        """FR-026. Without the flags file the `rm` deny is not enforced
+        (FR-132): a lossy-unsafe finding this config must accept."""
         config = _make_copilot_native_config(tmp_path, flags=False)
+        config.write_text(
+            config.read_text()
+            + '[fidelity.accept]\ncopilot = ["command-rules-missing:rm"]\n'
+        )
 
         result = runner.invoke(app, ["-c", str(config), "generate", "copilot", "-w"])
 
@@ -1876,6 +1905,29 @@ class TestCopilotNativeTargets:
             xml = (tmp_path / ide / "options" / "github-copilot.xml").read_text()
             assert '<option name="sandboxEnabled" value="true" />' in xml
 
+    def test_an_unaccepted_lossy_unsafe_finding_refuses_and_writes_nothing(
+        self, tmp_path: Path
+    ) -> None:
+        """FR-012: without the accept entry JetBrains would silently drop `rm`."""
+        config = _make_copilot_native_config(tmp_path, ides=("IdeaA",))
+        config.write_text(
+            config.read_text().replace(
+                'copilot-jetbrains = ["command-rules-missing:rm"]\n', ""
+            )
+        )
+
+        result = runner.invoke(app, ["-c", str(config), "generate", "all", "-w"])
+
+        assert result.exit_code == 1
+        assert (
+            'Accept with [fidelity.accept] copilot-jetbrains = ["command-rules-missing:rm"]'
+            in result.stderr
+        )
+        assert "nothing written" in result.stderr
+        assert not (tmp_path / "IdeaA" / "options" / "github-copilot.xml").exists()
+        assert not (tmp_path / ".copilot" / "settings.json").exists()
+        assert not (config.parent / "policy.json").exists()
+
     def test_locked_ide_is_skipped_and_everything_else_written(
         self, tmp_path: Path
     ) -> None:
@@ -1890,7 +1942,7 @@ class TestCopilotNativeTargets:
         locked_xml = tmp_path / "PyCharmB" / "options" / "github-copilot.xml"
         assert not locked_xml.exists()
         assert (tmp_path / "IdeaA" / "options" / "github-copilot.xml").exists()
-        assert (tmp_path / ".srt-settings.json").exists()
+        assert (config.parent / "policy.json").exists()
         assert (tmp_path / ".copilot" / "settings.json").exists()
         assert "Warning" in result.stderr
         assert str(locked_xml) in result.stderr
@@ -1916,7 +1968,8 @@ class TestCopilotNativeTargets:
     def test_diff_after_write_reports_no_drift(self, tmp_path: Path) -> None:
         """FR-024, FR-034 end to end."""
         config = _make_copilot_native_config(tmp_path, ides=("IdeaA",))
-        runner.invoke(app, ["-c", str(config), "generate", "all", "-w"])
+        written = runner.invoke(app, ["-c", str(config), "generate", "all", "-w"])
+        assert written.exit_code == 0, written.output
 
         result = runner.invoke(app, ["-c", str(config), "diff", "all"])
 
@@ -1929,7 +1982,8 @@ class TestCopilotNativeTargets:
     ) -> None:
         """FR-030: every listed file is compared, whatever its position."""
         config = _make_copilot_native_config(tmp_path, ides=("IdeaA", "PyCharmB"))
-        runner.invoke(app, ["-c", str(config), "generate", "all", "-w"])
+        written = runner.invoke(app, ["-c", str(config), "generate", "all", "-w"])
+        assert written.exit_code == 0, written.output
         missing = tmp_path / "IdeaA" / "options" / "github-copilot.xml"
         missing.unlink()
 
@@ -1939,14 +1993,19 @@ class TestCopilotNativeTargets:
         assert "Target file not found" not in result.stderr
         assert str(missing) in result.output
 
-    def test_shared_policy_warnings_are_printed_once(self, tmp_path: Path) -> None:
-        """Both Copilot generators build the same policy; one warning each."""
+    def test_each_copilot_target_reports_the_shared_posture_once(
+        self, tmp_path: Path
+    ) -> None:
+        """Both Copilot generators build the same policy; the in-process
+        posture is a finding of each target, listed once under each heading."""
         config = _make_copilot_native_config(tmp_path, ides=("IdeaA",))
 
         result = runner.invoke(app, ["-c", str(config), "generate", "all"])
 
         assert result.exit_code == 0, result.output
-        assert result.stderr.count("in-process") == 1
+        assert result.stderr.count("in-process") == 2
+        headings = [line for line in result.stderr.splitlines() if line.endswith(":")]
+        assert headings == ["copilot:", "copilot-jetbrains:"]
 
     def test_project_mode_rejects_copilot_jetbrains(self, tmp_path: Path) -> None:
         """FR-041: JetBrains settings are global to the IDE."""
@@ -1968,10 +2027,25 @@ class TestCopilotNativeTargets:
         config = _make_copilot_native_config(tmp_path, ides=("IdeaA",))
         (tmp_path / "IdeaA").mkdir()
         (tmp_path / "IdeaA" / ".lock").write_text("")
+        # A hand-set masked variable the policy does not declare: -w drops it,
+        # which Copilot reports as an ordinary warning.
+        settings = tmp_path / ".copilot" / "settings.json"
+        settings.parent.mkdir()
+        settings.write_text(
+            json.dumps(
+                {
+                    "sandbox": {
+                        "credentials": {
+                            "envVars": {"OLD_TOKEN": {"injectHosts": ["api.x.com"]}}
+                        }
+                    }
+                }
+            )
+        )
 
         result = runner.invoke(
             app,
-            ["-c", str(config), "generate", "copilot-jetbrains"],
+            ["-c", str(config), "generate", "all"],
             env={"NO_COLOR": None},
             color=True,
         )
@@ -1980,5 +2054,5 @@ class TestCopilotNativeTargets:
         lock_line = next(ln for ln in result.stderr.splitlines() if ".lock" in ln)
         assert "Warning:" in lock_line
         assert "\x1b[31m" in lock_line
-        other = [ln for ln in result.stderr.splitlines() if "in-process" in ln]
-        assert other and "\x1b[33m" in other[0]
+        other = [ln for ln in result.stderr.splitlines() if "OLD_TOKEN" in ln]
+        assert other and "Warning:" in other[0] and "\x1b[33m" in other[0]

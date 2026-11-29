@@ -18,42 +18,42 @@ def make_config(tmp_path: Path) -> tuple[Path, Path, Path]:
     """
     fragments = tmp_path / "fragments"
     fragments.mkdir()
-    (fragments / "srt-base.jsonc").write_text(
-        '{"enabled": true, "filesystem": {"denyRead": ["~/.ssh"], "allowWrite": ["."]}}'
+    (fragments / "read-default.jsonc").write_text(
+        '{"filesystem": {"read": {"default": "allow"}}}'
     )
-    (fragments / "srt-cloud.jsonc").write_text(
-        '{"filesystem": {"denyRead": ["~/.kube"]}}'
+    (fragments / "base.jsonc").write_text(
+        '{"filesystem": {"read": {"deny": ["~/.ssh"]}, "write": {"allow": ["."]}}}'
     )
-    (fragments / "bash-base.jsonc").write_text(
-        '{"allow": [], "ask": ["git push"], "deny": ["rm"]}'
+    (fragments / "cloud.jsonc").write_text(
+        '{"filesystem": {"read": {"deny": ["~/.kube"]}}}'
+    )
+    (fragments / "commands.jsonc").write_text(
+        '{"commands": {"ask": ["git push"], "deny": ["rm"]}}'
     )
     claude_target = tmp_path / "claude" / "settings.json"
     config = tmp_path / "config.toml"
     config.write_text(
-        f"""schema_version = 1
+        f"""schema_version = 2
 default_profile = "default"
+policy_output = "compiled/policy.json"
 
-[sources.srt]
-output = "compiled/srt.json"
-[sources.srt.fragments.base]
-path = "fragments/srt-base.jsonc"
-[sources.srt.fragments.cloud]
-path = "fragments/srt-cloud.jsonc"
-
-[sources.bash]
-output = "compiled/bash.json"
-[sources.bash.fragments.base]
-path = "fragments/bash-base.jsonc"
+[fragments.read-default]
+path = "fragments/read-default.jsonc"
+[fragments.base]
+path = "fragments/base.jsonc"
+[fragments.cloud]
+path = "fragments/cloud.jsonc"
+[fragments.commands]
+path = "fragments/commands.jsonc"
 
 [profiles.default]
-srt = ["base", "cloud"]
-bash = ["base"]
+fragments = ["read-default", "base", "cloud", "commands"]
 
 [profiles.slim]
-srt = ["base"]
-bash = ["base"]
+fragments = ["read-default", "base", "commands"]
 
 [targets]
+srt_settings = "compiled/srt.json"
 claude_settings = "{claude_target}"
 """
     )
@@ -159,8 +159,8 @@ def test_project_mode_never_touches_global_outputs(
 
     assert result.exit_code == 0, result.output
     assert claude_target.read_text() == global_before
+    assert not (tmp_path / "compiled/policy.json").exists()
     assert not (tmp_path / "compiled/srt.json").exists()
-    assert not (tmp_path / "compiled/bash.json").exists()
 
 
 def test_project_twsrt_directory_is_write_protected_in_both_outputs(
@@ -206,7 +206,12 @@ def test_project_mode_write_protects_the_global_policy_files(
 
     assert result.exit_code == 0, result.output
     srt = json.loads((project / ".twsrt/default/srt-settings.json").read_text())
-    for path in ("config.toml", "compiled/srt.json", "fragments/srt-cloud.jsonc"):
+    for path in (
+        "config.toml",
+        "compiled/policy.json",
+        "compiled/srt.json",
+        "fragments/cloud.jsonc",
+    ):
         assert str(tmp_path / path) in srt["filesystem"]["denyWrite"]
     claude = json.loads((project / ".twsrt/default/claude-settings.json").read_text())
     assert f"Edit(/{tmp_path / 'config.toml'})" in claude["permissions"]["deny"]
@@ -226,6 +231,31 @@ def test_project_twsrt_directory_ignores_itself_in_git(
 
     assert result.exit_code == 0, result.output
     assert (project / ".twsrt/.gitignore").read_text() == "*\n"
+
+
+def test_project_profile_directory_holds_the_compiled_policy_and_both_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # policy.json replaced bash-rules.json: the compiled policy itself, so a
+    # later launch can be checked against what this generate saw.
+    config, claude_target, project = make_config(tmp_path)
+    monkeypatch.chdir(project)
+    write_global_claude_settings(claude_target)
+
+    result = runner.invoke(
+        app, ["-c", str(config), "generate", "claude", "-w", "-p", "slim", "--project"]
+    )
+
+    assert result.exit_code == 0, result.output
+    directory = project / ".twsrt/slim"
+    assert sorted(path.name for path in directory.iterdir()) == [
+        "claude-settings.json",
+        "policy.json",
+        "srt-settings.json",
+    ]
+    policy = json.loads((directory / "policy.json").read_text())
+    assert policy["filesystem"]["read"]["deny"] == ["~/.ssh"]
+    assert policy["commands"] == {"ask": ["git push"], "deny": ["rm"]}
 
 
 def test_project_write_prints_only_the_profiles_directory_on_stdout(
@@ -283,7 +313,7 @@ def test_project_preview_writes_nothing(
     )
 
     assert result.exit_code == 0, result.output
-    assert "Would write agent target:" in result.stderr
+    assert "Would write target:" in result.stderr
     assert str(project / ".twsrt") in result.stderr
     assert not (project / ".twsrt").exists()
 
@@ -389,31 +419,29 @@ def test_project_claude_file_grants_writes_via_edit_rules_not_raw_sandbox_paths(
     assert claude["sandbox"]["filesystem"]["allowWrite"] == []
 
 
-def test_project_mode_without_a_bash_source_writes_no_bash_rules(
+def test_project_profile_without_command_rules_writes_no_bash_rules(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     config, claude_target, project = make_config(tmp_path)
-    srt_only = (
-        config.read_text()
-        .replace(
-            '[sources.bash]\noutput = "compiled/bash.json"\n'
-            '[sources.bash.fragments.base]\npath = "fragments/bash-base.jsonc"\n',
-            "",
+    config.write_text(
+        config.read_text().replace(
+            '[profiles.slim]\nfragments = ["read-default", "base", "commands"]',
+            '[profiles.slim]\nfragments = ["read-default", "base"]',
         )
-        .replace('bash = ["base"]\n', "")
     )
-    config.write_text(srt_only)
     monkeypatch.chdir(project)
     write_global_claude_settings(claude_target)
 
     result = runner.invoke(
-        app, ["-c", str(config), "generate", "claude", "-w", "--project"]
+        app, ["-c", str(config), "generate", "claude", "-w", "-p", "slim", "--project"]
     )
 
     assert result.exit_code == 0, result.output
-    assert (project / ".twsrt/default/srt-settings.json").exists()
-    assert not (project / ".twsrt/default/bash-rules.json").exists()
-    claude = json.loads((project / ".twsrt/default/claude-settings.json").read_text())
+    assert (project / ".twsrt/slim/srt-settings.json").exists()
+    assert "commands" not in json.loads(
+        (project / ".twsrt/slim/policy.json").read_text()
+    )
+    claude = json.loads((project / ".twsrt/slim/claude-settings.json").read_text())
     assert not any(rule.startswith("Bash(") for rule in claude["permissions"]["deny"])
 
 

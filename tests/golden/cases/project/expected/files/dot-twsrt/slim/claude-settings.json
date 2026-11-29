@@ -19,12 +19,13 @@
       "Edit(~/secrets)",
       "Edit(~/secrets/**)",
       "Edit(/<ROOT>/.twsrt)",
-      "Edit(/<ROOT>/bash/base.jsonc)",
       "Edit(/<ROOT>/config.toml)",
-      "Edit(/<ROOT>/out/bash-rules.json)",
+      "Edit(/<ROOT>/out/policy.json)",
       "Edit(/<ROOT>/out/srt-settings.json)",
-      "Edit(/<ROOT>/srt/base.jsonc)",
-      "Edit(/<ROOT>/srt/cloud.jsonc)",
+      "Edit(/<ROOT>/policy/bash-base.jsonc)",
+      "Edit(/<ROOT>/policy/read-default.jsonc)",
+      "Edit(/<ROOT>/policy/srt-base.jsonc)",
+      "Edit(/<ROOT>/policy/srt-cloud.jsonc)",
       "Bash(sudo)",
       "Bash(sudo *)"
     ],
@@ -39,20 +40,20 @@
     ]
   },
   "sandbox": {
+    "enabled": true,
+    "allowUnsandboxedCommands": false,
+    "failIfUnavailable": true,
     "network": {
+      "strictAllowlist": true,
       "allowedDomains": [
         "github.com"
       ],
-      "deniedDomains": [],
-      "strictAllowlist": true
+      "deniedDomains": []
     },
     "filesystem": {
       "denyRead": [],
       "denyWrite": [],
       "allowWrite": []
-    },
-    "enabled": true,
-    "allowUnsandboxedCommands": false,
-    "failIfUnavailable": true
+    }
   }
 }

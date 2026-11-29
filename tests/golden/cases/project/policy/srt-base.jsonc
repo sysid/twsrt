@@ -1,0 +1,20 @@
+// migrated from srt/base.jsonc
+{
+  "filesystem": {
+    "read": {
+      "deny": [
+        "~/secrets"
+      ]
+    },
+    "write": {
+      "allow": [
+        "."
+      ]
+    }
+  },
+  "network": {
+    "allow": [
+      "github.com"
+    ]
+  }
+}

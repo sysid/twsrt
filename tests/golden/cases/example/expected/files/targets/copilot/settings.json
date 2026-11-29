@@ -18,13 +18,14 @@
           "<ROOT>/home/scratch"
         ],
         "readonlyPaths": [
-          "<ROOT>/bash/base.jsonc",
           "<ROOT>/config.toml",
           "<ROOT>/home/notes.txt",
-          "<ROOT>/out/bash-rules.json",
+          "<ROOT>/out/policy.json",
           "<ROOT>/out/srt-settings.json",
-          "<ROOT>/srt/base.jsonc",
-          "<ROOT>/srt/work.jsonc",
+          "<ROOT>/policy/bash-base.jsonc",
+          "<ROOT>/policy/read-default.jsonc",
+          "<ROOT>/policy/srt-base.jsonc",
+          "<ROOT>/policy/srt-work.jsonc",
           "<ROOT>/targets/copilot/settings.json",
           "<ROOT>/targets/jetbrains/IntelliJIdea2026.2/options/github-copilot.xml"
         ],

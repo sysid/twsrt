@@ -6,12 +6,13 @@
     ],
     "denyWrite": [
       "<ROOT>/.twsrt",
-      "<ROOT>/bash/base.jsonc",
       "<ROOT>/config.toml",
-      "<ROOT>/out/bash-rules.json",
+      "<ROOT>/out/policy.json",
       "<ROOT>/out/srt-settings.json",
-      "<ROOT>/srt/base.jsonc",
-      "<ROOT>/srt/cloud.jsonc",
+      "<ROOT>/policy/bash-base.jsonc",
+      "<ROOT>/policy/read-default.jsonc",
+      "<ROOT>/policy/srt-base.jsonc",
+      "<ROOT>/policy/srt-cloud.jsonc",
       "~/secrets"
     ],
     "allowWrite": [
