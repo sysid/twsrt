@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import tomllib
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any, cast
 
@@ -192,7 +192,9 @@ def string_list(value: Any, where: str) -> list[str]:
     return list(value)
 
 
-def reject_cycles(profiles: dict[str, Profile]) -> None:
+def reject_cycles(profiles: Mapping[str, Any]) -> None:
+    """Profiles of either schema: anything with an `extends` list."""
+
     def visit(name: str, stack: list[str]) -> None:
         if name in stack:
             raise ValueError(

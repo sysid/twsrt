@@ -1,4 +1,4 @@
-"""TOML configuration loading and validation for twsrt."""
+"""The 4.x config.toml reader, used only by `twsrt migrate`."""
 
 from __future__ import annotations
 
@@ -18,12 +18,8 @@ from twsrt.lib.config import (
     string_list,
     validate_profile_name,
 )
-from twsrt.lib.models import (
-    AppConfig,
-    CanonicalSource,
-    Profile,
-    SourceFragment,
-)
+from twsrt.lib.legacy.models import CanonicalSource, LegacyConfig, LegacyProfile
+from twsrt.lib.models import SourceFragment
 
 SCHEMA_VERSION = 1
 SOURCE_KINDS = ("srt", "bash")
@@ -53,7 +49,7 @@ def source_kind_error(kind: str, configured: Iterable[str]) -> str:
     return f"Unknown source kind {kind!r}; available: {available}"
 
 
-def load_config(config_path: Path) -> AppConfig:
+def load_config(config_path: Path) -> LegacyConfig:
     """Load and validate the canonical twsrt configuration."""
     if not config_path.exists():
         raise FileNotFoundError(f"Config file not found: {config_path}")
@@ -93,21 +89,15 @@ def load_config(config_path: Path) -> AppConfig:
     _validate_profiles(profiles, sources)
 
     targets = _require_table(data.get("targets", {}), "targets")
-    config = AppConfig(
+    config = LegacyConfig(
         sources=sources,
         policy_files=_policy_files(config_path, sources),
         profiles=profiles,
         default_profile=default_profile,
     )
-    # These fields remain the agent-generation target model. Canonical-source
-    # orchestration consumes config.sources instead of these compatibility
-    # accessors.
-    config.srt_path = sources["srt"].output_path
-    if "bash" in sources:
-        config.bash_rules_path = sources["bash"].output_path
     # 4.x has no srt target: srt is the [sources.srt] output.
     apply_target_paths(
-        config,
+        config.targets,
         targets,
         base_dir,
         {k: v for k, v in TARGET_FIELDS.items() if k != "srt_settings"},
@@ -184,11 +174,11 @@ def _policy_files(config_path: Path, sources: dict[str, CanonicalSource]) -> lis
 
 def _build_profiles(
     raw: Any, sources: dict[str, CanonicalSource]
-) -> dict[str, Profile]:
+) -> dict[str, LegacyProfile]:
     raw = _require_table(raw, "profiles")
     if not raw:
         raise ValueError("At least one profile must be configured")
-    profiles: dict[str, Profile] = {}
+    profiles: dict[str, LegacyProfile] = {}
     directory_owners: dict[str, str] = {}
     for name, blob in raw.items():
         validate_profile_name(name, directory_owners)
@@ -208,12 +198,14 @@ def _build_profiles(
         extends = string_list(
             profile_blob.get("extends", []), f"profiles.{name}.extends"
         )
-        profiles[name] = Profile(name=name, extends=extends, selections=selections)
+        profiles[name] = LegacyProfile(
+            name=name, extends=extends, selections=selections
+        )
     return profiles
 
 
 def _validate_profiles(
-    profiles: dict[str, Profile], sources: dict[str, CanonicalSource]
+    profiles: dict[str, LegacyProfile], sources: dict[str, CanonicalSource]
 ) -> None:
     for profile in profiles.values():
         for parent in profile.extends:

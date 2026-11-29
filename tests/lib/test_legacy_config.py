@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from twsrt.lib.legacy.config import load_config
-from twsrt.lib.models import AppConfig
+from twsrt.lib.legacy.models import LegacyConfig
 
 
 def base_config(extra: str = "") -> str:
@@ -33,7 +33,7 @@ bash = ["base"]
 class TestLoadConfig:
     def test_load_valid_toml(self, config_toml_file: Path) -> None:
         config = load_config(config_toml_file)
-        assert isinstance(config, AppConfig)
+        assert isinstance(config, LegacyConfig)
         assert set(config.sources) == {"srt", "bash"}
 
     def test_missing_toml_fails_explicitly(self, tmp_path: Path) -> None:
@@ -69,7 +69,6 @@ class TestLoadConfig:
 
         assert config.sources["srt"].output_path == tmp_twsrt_dir / "srt-settings.json"
         assert config.sources["bash"].output_path == tmp_twsrt_dir / "bash-rules.json"
-        assert config.srt_path == tmp_twsrt_dir / "srt-settings.json"
 
     def test_an_explicit_output_overrides_the_default(
         self, tmp_twsrt_dir: Path
@@ -148,10 +147,10 @@ class TestLoadConfig:
 
         config = load_config(path)
 
-        assert config.agent_target("claude") is None
-        assert config.agent_target("copilot") is None
-        assert config.agent_target("codex") is None
-        assert config.codex_rules_path is None
+        assert config.targets.agent_target("claude") is None
+        assert config.targets.agent_target("copilot") is None
+        assert config.targets.agent_target("codex") is None
+        assert config.targets.codex_rules_path is None
 
     def test_each_primary_target_key_configures_its_agent(
         self, tmp_twsrt_dir: Path, tmp_path: Path
@@ -168,9 +167,9 @@ class TestLoadConfig:
 
         config = load_config(path)
 
-        assert config.agent_target("claude") == tmp_path / "settings.json"
-        assert config.agent_target("copilot") == tmp_path / "copilot-flags.txt"
-        assert config.agent_target("codex") == tmp_path / "config.toml"
+        assert config.targets.agent_target("claude") == tmp_path / "settings.json"
+        assert config.targets.agent_target("copilot") == tmp_path / "copilot-flags.txt"
+        assert config.targets.agent_target("codex") == tmp_path / "config.toml"
 
     def test_copilot_settings_alone_configures_copilot(
         self, tmp_twsrt_dir: Path, tmp_path: Path
@@ -185,9 +184,9 @@ class TestLoadConfig:
 
         config = load_config(path)
 
-        assert config.copilot_settings_path == tmp_path / "settings.json"
-        assert config.copilot_output_path is None
-        assert config.agent_target("copilot") == tmp_path / "settings.json"
+        assert config.targets.copilot_settings_path == tmp_path / "settings.json"
+        assert config.targets.copilot_output_path is None
+        assert config.targets.agent_target("copilot") == tmp_path / "settings.json"
 
     def test_copilot_flags_alone_still_configure_copilot(
         self, tmp_twsrt_dir: Path, tmp_path: Path
@@ -202,8 +201,8 @@ class TestLoadConfig:
 
         config = load_config(path)
 
-        assert config.copilot_settings_path is None
-        assert config.agent_target("copilot") == tmp_path / "copilot-flags.txt"
+        assert config.targets.copilot_settings_path is None
+        assert config.targets.agent_target("copilot") == tmp_path / "copilot-flags.txt"
 
     def test_jetbrains_xml_list_configures_copilot_jetbrains(
         self, tmp_twsrt_dir: Path, tmp_path: Path
@@ -219,11 +218,11 @@ class TestLoadConfig:
 
         config = load_config(path)
 
-        assert config.copilot_jetbrains_xml_paths == [
+        assert config.targets.copilot_jetbrains_xml_paths == [
             tmp_path / "idea.xml",
             tmp_twsrt_dir / "pycharm.xml",
         ]
-        assert config.agent_target("copilot-jetbrains") == tmp_path / "idea.xml"
+        assert config.targets.agent_target("copilot-jetbrains") == tmp_path / "idea.xml"
 
     def test_copilot_jetbrains_unconfigured_names_its_key(
         self, tmp_twsrt_dir: Path
@@ -233,9 +232,9 @@ class TestLoadConfig:
 
         config = load_config(path)
 
-        assert config.agent_target("copilot-jetbrains") is None
+        assert config.targets.agent_target("copilot-jetbrains") is None
         with pytest.raises(ValueError, match=r"\[targets\]\.copilot_jetbrains_xml"):
-            config.require_target("copilot-jetbrains")
+            config.targets.require_target("copilot-jetbrains")
 
     @pytest.mark.parametrize("value", ['"idea.xml"', "[]", '[""]', "[1]"])
     def test_malformed_jetbrains_xml_value_is_rejected(
@@ -255,7 +254,7 @@ class TestLoadConfig:
         config = load_config(path)
 
         with pytest.raises(ValueError, match=r"copilot.*\[targets\]\.copilot_output"):
-            config.require_target("copilot")
+            config.targets.require_target("copilot")
 
     def test_codex_rules_without_codex_config_is_rejected(
         self, tmp_twsrt_dir: Path
@@ -280,8 +279,8 @@ class TestLoadConfig:
 
         config = load_config(path)
 
-        assert config.codex_config_path == codex_config
-        assert config.codex_rules_path == codex_rules
+        assert config.targets.codex_config_path == codex_config
+        assert config.targets.codex_rules_path == codex_rules
 
     def test_codex_rules_target_is_optional(
         self, tmp_twsrt_dir: Path, tmp_path: Path
@@ -292,8 +291,8 @@ class TestLoadConfig:
 
         config = load_config(path)
 
-        assert config.codex_rules_path is None
-        assert config.agent_target("codex") == codex_config
+        assert config.targets.codex_rules_path is None
+        assert config.targets.agent_target("codex") == codex_config
 
 
 SRT_ONLY_CONFIG = """schema_version = 1
@@ -423,8 +422,8 @@ class TestUnknownKeys:
 
         config = load_config(path)
 
-        assert config.agent_target("claude") is not None
-        assert config.agent_target("codex") is not None
+        assert config.targets.agent_target("claude") is not None
+        assert config.targets.agent_target("codex") is not None
 
 
 class TestProfileNames:

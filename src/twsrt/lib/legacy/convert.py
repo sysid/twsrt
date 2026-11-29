@@ -1,7 +1,7 @@
 """Convert 4.x srt and bash documents into common-schema fragments.
 
-One converter serves the bridge (4.x config rendered through the new
-generators) and `twsrt migrate` (FR-058). Keys without a core concept go to
+Used by `twsrt migrate` (FR-058); during the refactor the same converter fed
+the 4.x bridge, so migrated output equals what the goldens proved. Keys without a core concept go to
 the extensions of every vendor that applied them in 4.x (FR-063), so the
 converted policy produces what 4.x produced.
 """
@@ -11,8 +11,6 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any
 
-from twsrt.lib.capabilities import TARGETS
-from twsrt.lib.policy import EnvVarCredential
 
 # The fragment every migrated profile root selects: 4.x reads everything not denied.
 READ_DEFAULT_FRAGMENT: dict[str, Any] = {"filesystem": {"read": {"default": "allow"}}}
@@ -79,16 +77,6 @@ def convert_bash_fragment(document: dict[str, Any]) -> dict[str, Any]:
     return {"commands": commands} if commands else {}
 
 
-def bridge_features(
-    credentials: tuple[EnvVarCredential, ...],
-) -> dict[str, frozenset[str]]:
-    """Credential features that reproduce 4.x: srt got every entry verbatim, others nothing."""
-    features = {target: frozenset() for target in TARGETS}
-    masked = any(credential.mode == "mask" for credential in credentials)
-    features["srt"] = frozenset({"deny", "mask"} if masked else {"deny"})
-    return features
-
-
 def _filesystem(
     section: dict[str, Any], result: dict[str, Any], srt: dict[str, Any]
 ) -> None:
@@ -144,60 +132,3 @@ def _credentials(section: dict[str, Any], source: str) -> dict[str, Any]:
             key: deepcopy(value) for key, value in entry.items() if key != "name"
         }
     return {"envVars": env_vars}
-
-
-def bridge_policy(compiled: Any) -> Any:
-    """The 4.x compile result as a Policy, through the converter and compile.
-
-    ponytail: transitional until the CLI loads schema 2 (plan S14); then only
-    `twsrt migrate` uses this module.
-    """
-    from pathlib import Path
-
-    from twsrt.lib.compile import compile_policy
-    from twsrt.lib.models import SourceFragment
-
-    fragments = [(SourceFragment("read-default", Path("<4.x>")), READ_DEFAULT_FRAGMENT)]
-    srt = compiled.documents["srt"]
-    fragments.append(
-        (
-            SourceFragment("srt", srt.output_path),
-            convert_srt_fragment(srt.document, str(srt.output_path)),
-        )
-    )
-    if "bash" in compiled.documents:
-        bash = compiled.documents["bash"]
-        fragments.append(
-            (
-                SourceFragment("bash", bash.output_path),
-                convert_bash_fragment(bash.document),
-            )
-        )
-    return compile_policy(compiled.profile_name, fragments).policy
-
-
-# Generators already reading the policy model (plan S08-S11); the rest still
-# take 4.x rules. ponytail: transitional, removed with the bridge in S14/S17.
-POLICY_TARGETS = frozenset({"claude", "codex", "copilot", "copilot-jetbrains"})
-
-
-def apply_bridge(config: Any, compiled: Any) -> None:
-    """Attach the policy, the 4.x-reproducing features and the srt rendering."""
-    from dataclasses import replace
-
-    from twsrt.lib.srt import translate as translate_srt
-
-    config.policy = bridge_policy(compiled)
-    config.credential_features = bridge_features(config.policy.credentials)
-    srt = compiled.documents["srt"]
-    compiled.documents["srt"] = replace(
-        srt,
-        document=translate_srt(
-            config.policy, config.credential_features["srt"]
-        ).document,
-    )
-
-
-def generator_input(name: str, compiled: Any, config: Any) -> Any:
-    """What generator *name* translates: the policy or the 4.x rules."""
-    return config.policy if name in POLICY_TARGETS else compiled.rules
