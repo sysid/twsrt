@@ -1,0 +1,113 @@
+{
+  "model": "opus",
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo done"
+          }
+        ]
+      }
+    ]
+  },
+  "permissions": {
+    "allow": [
+      "mcp__example__tool",
+      "Bash(make test)",
+      "Edit(.)",
+      "Edit(./**)",
+      "Edit(build)",
+      "Edit(build/**)",
+      "Edit(~/dev)",
+      "Edit(~/dev/**)",
+      "Edit(~/scratch)",
+      "Edit(~/scratch/**)",
+      "WebFetch(domain:*.github.com)",
+      "WebFetch(domain:github.com)",
+      "WebFetch(domain:pypi.org)",
+      "WebFetch(domain:registry.example.com:8443)"
+    ],
+    "deny": [
+      "Read(~/cloud/credentials)",
+      "Read(~/cloud/credentials/**)",
+      "Edit(~/cloud/credentials)",
+      "Edit(~/cloud/credentials/**)",
+      "Read(~/secrets)",
+      "Read(~/secrets/**)",
+      "Edit(~/secrets)",
+      "Edit(~/secrets/**)",
+      "Read(~/vault/*.key)",
+      "Edit(~/vault/*.key)",
+      "Edit(**/generated-lock)",
+      "Edit(/<ROOT>/config.toml)",
+      "Edit(/<ROOT>/out/policy.json)",
+      "Edit(/<ROOT>/out/srt-settings.json)",
+      "Edit(/<ROOT>/policy/bash-base.jsonc)",
+      "Edit(/<ROOT>/policy/read-default.jsonc)",
+      "Edit(/<ROOT>/policy/srt-base.jsonc)",
+      "Edit(/<ROOT>/policy/srt-work.jsonc)",
+      "Edit(config/hooks)",
+      "Edit(~/notes.txt)",
+      "WebFetch(domain:*.tracker.example)",
+      "WebFetch(domain:evil.example)",
+      "Bash(git push --force)",
+      "Bash(git push --force *)",
+      "Bash(rm -rf)",
+      "Bash(rm -rf *)",
+      "Bash(sudo)",
+      "Bash(sudo *)"
+    ],
+    "ask": [
+      "Bash(git commit)",
+      "Bash(git commit *)",
+      "Bash(git push)",
+      "Bash(git push *)"
+    ]
+  },
+  "sandbox": {
+    "excludedCommands": [
+      "docker"
+    ],
+    "autoAllowBashIfSandboxed": true,
+    "enabled": true,
+    "allowUnsandboxedCommands": false,
+    "failIfUnavailable": true,
+    "network": {
+      "strictAllowlist": true,
+      "allowedDomains": [
+        "*.github.com",
+        "github.com",
+        "pypi.org",
+        "registry.example.com:8443"
+      ],
+      "deniedDomains": [
+        "*.tracker.example",
+        "evil.example"
+      ],
+      "allowLocalBinding": true,
+      "allowUnixSockets": [
+        "~/run/agent.sock"
+      ],
+      "allowMachLookup": [
+        "com.example.helper"
+      ],
+      "httpProxyPort": 3128
+    },
+    "filesystem": {
+      "denyRead": [],
+      "denyWrite": [],
+      "allowWrite": []
+    },
+    "enableWeakerNetworkIsolation": true,
+    "ignoreViolations": {
+      "*": [
+        "/usr/bin"
+      ],
+      "git push": [
+        "/usr/bin/nc"
+      ]
+    }
+  }
+}

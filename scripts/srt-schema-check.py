@@ -1,7 +1,7 @@
-"""Fail when doctor's _SRT_SCHEMA_KEYS drifts from the installed srt's schema.
+"""Fail when SRT_SCHEMA_KEYS (twsrt.lib.extensions) drifts from the installed srt's schema.
 
 Compares the top-level, network.* and filesystem.* key names printed by
-scripts/srt-schema.mjs with the hand-copied table in twsrt.lib.doctor.
+scripts/srt-schema.mjs with the hand-copied table in twsrt.lib.extensions.
 Run inside the project env (`make srt-schema-check`), not as a uv --script:
 it imports twsrt to read the table it checks.
 Usage: uv run python scripts/srt-schema-check.py [--pin VERSION]
@@ -22,7 +22,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from twsrt.lib.doctor import _SRT_SCHEMA_KEYS, _TWSRT_ONLY_SRT_KEYS
+from twsrt.lib.extensions import SRT_SCHEMA_KEYS, TWSRT_ONLY_SRT_KEYS
 from twsrt.lib.probe import _srt_version
 
 DUMP = Path(__file__).parent / "srt-schema.mjs"
@@ -60,11 +60,11 @@ def drift(
         in_srt = schema.get(section, set())
         in_twsrt = known.get(section, set())
         problems += [
-            f"new in srt, add to _SRT_SCHEMA_KEYS: {_dotted(section, key)}"
+            f"new in srt, add to SRT_SCHEMA_KEYS: {_dotted(section, key)}"
             for key in sorted(in_srt - in_twsrt)
         ]
         problems += [
-            f"gone from srt, remove from _SRT_SCHEMA_KEYS: {_dotted(section, key)}"
+            f"gone from srt, remove from SRT_SCHEMA_KEYS: {_dotted(section, key)}"
             for key in sorted(in_twsrt - in_srt)
             if (section, key) not in twsrt_only
         ]
@@ -112,11 +112,11 @@ def main(argv: Sequence[str] = ()) -> int:
         # The cause (srt missing, schema module moved) is only in node's stderr.
         print(f"srt schema dump failed:\n{exc.stderr}", file=sys.stderr)
         return 2
-    problems = drift(schema_keys(tree), _SRT_SCHEMA_KEYS, _TWSRT_ONLY_SRT_KEYS)
+    problems = drift(schema_keys(tree), SRT_SCHEMA_KEYS, TWSRT_ONLY_SRT_KEYS)
     for problem in problems:
         print(problem)
     if not problems:
-        print("srt schema keys match _SRT_SCHEMA_KEYS")
+        print("srt schema keys match SRT_SCHEMA_KEYS")
     return 1 if problems else 0
 
 

@@ -3,26 +3,34 @@
 from pathlib import Path
 from typing import Protocol
 
-from twsrt.lib.models import AppConfig, DiffResult, SecurityRule
+from twsrt.lib.fidelity import Finding
+from twsrt.lib.models import AppConfig, DiffResult
+from twsrt.lib.policy import Policy
 
 
 class AgentGenerator(Protocol):
     @property
     def name(self) -> str: ...
 
-    def generate(self, rules: list[SecurityRule], config: AppConfig) -> str:
-        """Generate agent-specific config from security rules."""
+    def generate(self, policy: Policy, config: AppConfig, /) -> str:
+        """Generate agent-specific config."""
         ...
 
-    def compatibility_warnings(
-        self, rules: list[SecurityRule], config: AppConfig
-    ) -> list[str]:
+    def compatibility_warnings(self, policy: Policy, config: AppConfig, /) -> list[str]:
         """Describe lossy or safety-relevant agent translations."""
         ...
 
-    def diff(
-        self, rules: list[SecurityRule], target: Path, config: AppConfig
-    ) -> DiffResult:
+    def findings(self, policy: Policy, config: AppConfig, /) -> list[Finding]:
+        """Every non-exact translation, classified (FR-010)."""
+        ...
+
+    def render_write_files(
+        self, policy: Policy, config: AppConfig, /
+    ) -> dict[Path, str]:
+        """Every file -w writes, merged with the target's foreign content."""
+        ...
+
+    def diff(self, policy: Policy, target: Path, config: AppConfig, /) -> DiffResult:
         """Compare generated config against existing target file."""
         ...
 
@@ -33,8 +41,10 @@ def _build_registry() -> dict[str, AgentGenerator]:
     from twsrt.lib.codex import CodexGenerator
     from twsrt.lib.copilot import CopilotGenerator
     from twsrt.lib.copilot_jetbrains import CopilotJetbrainsGenerator
+    from twsrt.lib.srt import SrtGenerator
 
     return {
+        "srt": SrtGenerator(),
         "claude": ClaudeGenerator(),
         "copilot": CopilotGenerator(),
         "codex": CodexGenerator(),

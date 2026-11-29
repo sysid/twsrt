@@ -6,7 +6,8 @@ from pathlib import Path
 import pytest
 
 from twsrt.lib.claude import ClaudeGenerator, selective_merge
-from twsrt.lib.models import Action, AppConfig, Scope, SecurityRule, Source
+from tests.lib.policies import policy
+from twsrt.lib.models import AppConfig
 
 
 @pytest.fixture
@@ -20,7 +21,7 @@ def config() -> AppConfig:
 
 
 class TestClaudeGeneration:
-    """Test rule mapping: SecurityRule → Claude permission entries."""
+    """Translation: policy concepts → Claude permission entries."""
 
     def test_deny_read_directory_generates_bare_and_recursive(
         self, gen: ClaudeGenerator, config: AppConfig, tmp_path: Path
@@ -28,10 +29,16 @@ class TestClaudeGeneration:
         """FR-006: denyRead on a directory generates bare + recursive deny."""
         aws_dir = tmp_path / ".aws"
         aws_dir.mkdir()
-        rules = [
-            SecurityRule(Scope.READ, Action.DENY, str(aws_dir), Source.SRT_FILESYSTEM),
-        ]
-        output = json.loads(gen.generate(rules, config))
+        pol = policy(
+            {
+                "filesystem": {
+                    "read": {
+                        "deny": [str(aws_dir)],
+                    },
+                },
+            }
+        )
+        output = json.loads(gen.generate(pol, config))
         deny = output["permissions"]["deny"]
         # Absolute paths need the '//' filesystem-root anchor — a single '/'
         # anchors at the settings source in Claude's rule syntax.
@@ -52,10 +59,16 @@ class TestClaudeGeneration:
         """denyRead on a file generates bare deny only (no /**)."""
         netrc = tmp_path / ".netrc"
         netrc.write_text("")
-        rules = [
-            SecurityRule(Scope.READ, Action.DENY, str(netrc), Source.SRT_FILESYSTEM),
-        ]
-        output = json.loads(gen.generate(rules, config))
+        pol = policy(
+            {
+                "filesystem": {
+                    "read": {
+                        "deny": [str(netrc)],
+                    },
+                },
+            }
+        )
+        output = json.loads(gen.generate(pol, config))
         deny = output["permissions"]["deny"]
         assert f"Read(/{netrc})" in deny
         assert f"Edit(/{netrc})" in deny
@@ -69,10 +82,16 @@ class TestClaudeGeneration:
         self, gen: ClaudeGenerator, config: AppConfig
     ) -> None:
         """denyRead with glob patterns (e.g. **/.aws) generates bare deny only."""
-        rules = [
-            SecurityRule(Scope.READ, Action.DENY, "**/.aws", Source.SRT_FILESYSTEM),
-        ]
-        output = json.loads(gen.generate(rules, config))
+        pol = policy(
+            {
+                "filesystem": {
+                    "read": {
+                        "deny": ["**/.aws"],
+                    },
+                },
+            }
+        )
+        output = json.loads(gen.generate(pol, config))
         deny = output["permissions"]["deny"]
         assert "Read(**/.aws)" in deny
         assert "Edit(**/.aws)" in deny
@@ -85,12 +104,16 @@ class TestClaudeGeneration:
     ) -> None:
         """Unknown paths default to directory treatment (safer)."""
         nonexistent = tmp_path / "doesnotexist"
-        rules = [
-            SecurityRule(
-                Scope.READ, Action.DENY, str(nonexistent), Source.SRT_FILESYSTEM
-            ),
-        ]
-        output = json.loads(gen.generate(rules, config))
+        pol = policy(
+            {
+                "filesystem": {
+                    "read": {
+                        "deny": [str(nonexistent)],
+                    },
+                },
+            }
+        )
+        output = json.loads(gen.generate(pol, config))
         deny = output["permissions"]["deny"]
         # Should generate both bare and recursive (assume directory)
         assert f"Read(/{nonexistent})" in deny
@@ -104,32 +127,25 @@ class TestClaudeGeneration:
         Claude's rule syntax treats a single leading '/' as relative to the
         settings source — 'Edit(/System/...)' silently protects nothing.
         """
-        rules = [
-            SecurityRule(
-                Scope.WRITE,
-                Action.DENY,
-                "/System/Library/Keychains",
-                Source.SRT_FILESYSTEM,
-            ),
-        ]
-        output = json.loads(gen.generate(rules, config))
+        pol = policy(
+            {
+                "filesystem": {
+                    "write": {
+                        "deny": ["/System/Library/Keychains"],
+                    },
+                },
+            }
+        )
+        output = json.loads(gen.generate(pol, config))
         deny = output["permissions"]["deny"]
         assert "Edit(//System/Library/Keychains)" in deny
         assert "Edit(/System/Library/Keychains)" not in deny
 
-    def test_double_slash_pattern_not_doubled(
-        self, gen: ClaudeGenerator, config: AppConfig
-    ) -> None:
-        """A pattern already anchored with '//' is emitted verbatim."""
-        rules = [
-            SecurityRule(
-                Scope.WRITE, Action.DENY, "//etc/hosts", Source.SRT_FILESYSTEM
-            ),
-        ]
-        output = json.loads(gen.generate(rules, config))
-        deny = output["permissions"]["deny"]
-        assert "Edit(//etc/hosts)" in deny
-        assert "Edit(///etc/hosts)" not in deny
+    def test_double_slash_pattern_is_rejected_by_the_policy(self) -> None:
+        """FR-029: '//' is Claude rule syntax, not a policy path; the policy
+        rejects it, so the generator never sees a pre-anchored pattern."""
+        with pytest.raises(ValueError, match="one /"):
+            policy({"filesystem": {"write": {"deny": ["//etc/hosts"]}}})
 
     def test_trailing_slash_absolute_pattern(
         self, gen: ClaudeGenerator, config: AppConfig, tmp_path: Path
@@ -137,13 +153,19 @@ class TestClaudeGeneration:
         """Trailing slash is preserved on the bare rule but stripped before /**."""
         certs = tmp_path / "certs"
         certs.mkdir()
-        rules = [
-            SecurityRule(
-                Scope.WRITE, Action.DENY, "/etc/ssl/certs/", Source.SRT_FILESYSTEM
-            ),
-            SecurityRule(Scope.READ, Action.DENY, f"{certs}/", Source.SRT_FILESYSTEM),
-        ]
-        output = json.loads(gen.generate(rules, config))
+        pol = policy(
+            {
+                "filesystem": {
+                    "write": {
+                        "deny": ["/etc/ssl/certs/"],
+                    },
+                    "read": {
+                        "deny": [f"{certs}/"],
+                    },
+                },
+            }
+        )
+        output = json.loads(gen.generate(pol, config))
         deny = output["permissions"]["deny"]
         assert "Edit(//etc/ssl/certs/)" in deny
         assert f"Read(/{certs}/)" in deny
@@ -154,14 +176,19 @@ class TestClaudeGeneration:
         self, gen: ClaudeGenerator, config: AppConfig
     ) -> None:
         """Only absolute patterns are re-anchored; ~, globs, and relative stay verbatim."""
-        rules = [
-            SecurityRule(Scope.READ, Action.DENY, "~/.ssh", Source.SRT_FILESYSTEM),
-            SecurityRule(Scope.WRITE, Action.DENY, "**/.env", Source.SRT_FILESYSTEM),
-            SecurityRule(
-                Scope.WRITE, Action.DENY, ".git/config", Source.SRT_FILESYSTEM
-            ),
-        ]
-        output = json.loads(gen.generate(rules, config))
+        pol = policy(
+            {
+                "filesystem": {
+                    "read": {
+                        "deny": ["~/.ssh"],
+                    },
+                    "write": {
+                        "deny": ["**/.env", ".git/config"],
+                    },
+                },
+            }
+        )
+        output = json.loads(gen.generate(pol, config))
         deny = output["permissions"]["deny"]
         assert "Read(~/.ssh)" in deny
         assert "Edit(**/.env)" in deny
@@ -172,10 +199,16 @@ class TestClaudeGeneration:
         self, gen: ClaudeGenerator, config: AppConfig
     ) -> None:
         """FR-007: denyWrite generates Edit deny only (Edit covers all file-editing tools)."""
-        rules = [
-            SecurityRule(Scope.WRITE, Action.DENY, "**/.env", Source.SRT_FILESYSTEM),
-        ]
-        output = json.loads(gen.generate(rules, config))
+        pol = policy(
+            {
+                "filesystem": {
+                    "write": {
+                        "deny": ["**/.env"],
+                    },
+                },
+            }
+        )
+        output = json.loads(gen.generate(pol, config))
         deny = output["permissions"]["deny"]
         assert "Edit(**/.env)" in deny
         assert "Write(**/.env)" not in deny
@@ -187,11 +220,19 @@ class TestClaudeGeneration:
         self, gen: ClaudeGenerator, config: AppConfig
     ) -> None:
         """Claude Code matches file permissions on Edit(path) only — Write(path) is dead config."""
-        rules = [
-            SecurityRule(Scope.READ, Action.DENY, "**/.aws", Source.SRT_FILESYSTEM),
-            SecurityRule(Scope.WRITE, Action.DENY, "**/.env", Source.SRT_FILESYSTEM),
-        ]
-        output = json.loads(gen.generate(rules, config))
+        pol = policy(
+            {
+                "filesystem": {
+                    "read": {
+                        "deny": ["**/.aws"],
+                    },
+                    "write": {
+                        "deny": ["**/.env"],
+                    },
+                },
+            }
+        )
+        output = json.loads(gen.generate(pol, config))
         deny = output["permissions"]["deny"]
         assert [entry for entry in deny if entry.startswith("Write(")] == []
 
@@ -199,11 +240,16 @@ class TestClaudeGeneration:
         self, gen: ClaudeGenerator, config: AppConfig
     ) -> None:
         """FR-008: allowWrite produces no Claude output (SRT enforces OS-level)."""
-        rules = [
-            SecurityRule(Scope.WRITE, Action.ALLOW, ".", Source.SRT_FILESYSTEM),
-            SecurityRule(Scope.WRITE, Action.ALLOW, "/tmp", Source.SRT_FILESYSTEM),
-        ]
-        output = json.loads(gen.generate(rules, config))
+        pol = policy(
+            {
+                "filesystem": {
+                    "write": {
+                        "allow": [".", "/tmp"],
+                    },
+                },
+            }
+        )
+        output = json.loads(gen.generate(pol, config))
         # allow should not contain any allowWrite-derived entries
         allow = output["permissions"].get("allow", [])
         assert "Write(.)" not in allow
@@ -213,11 +259,14 @@ class TestClaudeGeneration:
         self, gen: ClaudeGenerator, config: AppConfig
     ) -> None:
         """FR-009: allowedDomains → WebFetch in allow + sandbox.network."""
-        rules = [
-            SecurityRule(Scope.NETWORK, Action.ALLOW, "github.com", Source.SRT_NETWORK),
-            SecurityRule(Scope.NETWORK, Action.ALLOW, "pypi.org", Source.SRT_NETWORK),
-        ]
-        output = json.loads(gen.generate(rules, config))
+        pol = policy(
+            {
+                "network": {
+                    "allow": ["github.com", "pypi.org"],
+                },
+            }
+        )
+        output = json.loads(gen.generate(pol, config))
         allow = output["permissions"]["allow"]
         assert "WebFetch(domain:github.com)" in allow
         assert "WebFetch(domain:pypi.org)" in allow
@@ -229,10 +278,14 @@ class TestClaudeGeneration:
         self, gen: ClaudeGenerator, config: AppConfig
     ) -> None:
         """FR-010: Bash deny → Bash(cmd) + Bash(cmd *) in deny."""
-        rules = [
-            SecurityRule(Scope.EXECUTE, Action.DENY, "rm", Source.BASH_RULES),
-        ]
-        output = json.loads(gen.generate(rules, config))
+        pol = policy(
+            {
+                "commands": {
+                    "deny": ["rm"],
+                },
+            }
+        )
+        output = json.loads(gen.generate(pol, config))
         deny = output["permissions"]["deny"]
         assert "Bash(rm)" in deny
         assert "Bash(rm *)" in deny
@@ -241,10 +294,14 @@ class TestClaudeGeneration:
         self, gen: ClaudeGenerator, config: AppConfig
     ) -> None:
         """FR-011: Bash ask → Bash(cmd) + Bash(cmd *) in ask."""
-        rules = [
-            SecurityRule(Scope.EXECUTE, Action.ASK, "git push", Source.BASH_RULES),
-        ]
-        output = json.loads(gen.generate(rules, config))
+        pol = policy(
+            {
+                "commands": {
+                    "ask": ["git push"],
+                },
+            }
+        )
+        output = json.loads(gen.generate(pol, config))
         ask = output["permissions"]["ask"]
         assert "Bash(git push)" in ask
         assert "Bash(git push *)" in ask
@@ -253,11 +310,19 @@ class TestClaudeGeneration:
         self, gen: ClaudeGenerator, config: AppConfig
     ) -> None:
         """denyRead+denyWrite on same path: all applicable tools denied."""
-        rules = [
-            SecurityRule(Scope.READ, Action.DENY, "**/.env", Source.SRT_FILESYSTEM),
-            SecurityRule(Scope.WRITE, Action.DENY, "**/.env", Source.SRT_FILESYSTEM),
-        ]
-        output = json.loads(gen.generate(rules, config))
+        pol = policy(
+            {
+                "filesystem": {
+                    "read": {
+                        "deny": ["**/.env"],
+                    },
+                    "write": {
+                        "deny": ["**/.env"],
+                    },
+                },
+            }
+        )
+        output = json.loads(gen.generate(pol, config))
         deny = output["permissions"]["deny"]
         # **/.env is a glob pattern → bare only, no /** expansion
         assert "Read(**/.env)" in deny
@@ -269,13 +334,14 @@ class TestClaudeGeneration:
         self, gen: ClaudeGenerator, config: AppConfig
     ) -> None:
         """FR-006: NETWORK/DENY → WebFetch(domain:...) in permissions.deny."""
-        rules = [
-            SecurityRule(Scope.NETWORK, Action.DENY, "evil.com", Source.SRT_NETWORK),
-            SecurityRule(
-                Scope.NETWORK, Action.DENY, "*.tracker.net", Source.SRT_NETWORK
-            ),
-        ]
-        output = json.loads(gen.generate(rules, config))
+        pol = policy(
+            {
+                "network": {
+                    "deny": ["evil.com", "*.tracker.net"],
+                },
+            }
+        )
+        output = json.loads(gen.generate(pol, config))
         deny = output["permissions"]["deny"]
         assert "WebFetch(domain:evil.com)" in deny
         assert "WebFetch(domain:*.tracker.net)" in deny
@@ -284,10 +350,14 @@ class TestClaudeGeneration:
         self, gen: ClaudeGenerator, config: AppConfig
     ) -> None:
         """NETWORK/DENY must NOT appear in permissions.allow."""
-        rules = [
-            SecurityRule(Scope.NETWORK, Action.DENY, "evil.com", Source.SRT_NETWORK),
-        ]
-        output = json.loads(gen.generate(rules, config))
+        pol = policy(
+            {
+                "network": {
+                    "deny": ["evil.com"],
+                },
+            }
+        )
+        output = json.loads(gen.generate(pol, config))
         allow = output["permissions"]["allow"]
         assert "WebFetch(domain:evil.com)" not in allow
 
@@ -297,15 +367,15 @@ class TestClaudeGeneration:
         """FR-006: WebFetch deny rules cover only the WebFetch tool; sandboxed
         commands are checked against sandbox.network.deniedDomains, which
         beats a wildcard allow such as *.tracker.net."""
-        rules = [
-            SecurityRule(
-                Scope.NETWORK, Action.ALLOW, "*.tracker.net", Source.SRT_NETWORK
-            ),
-            SecurityRule(
-                Scope.NETWORK, Action.DENY, "bad.tracker.net", Source.SRT_NETWORK
-            ),
-        ]
-        output = json.loads(gen.generate(rules, config))
+        pol = policy(
+            {
+                "network": {
+                    "allow": ["*.tracker.net"],
+                    "deny": ["bad.tracker.net"],
+                },
+            }
+        )
+        output = json.loads(gen.generate(pol, config))
         assert output["sandbox"]["network"]["deniedDomains"] == ["bad.tracker.net"]
 
     def test_unlisted_hosts_are_denied_instead_of_prompted(
@@ -314,44 +384,55 @@ class TestClaudeGeneration:
         """ADR 0010 decision 5: without strictAllowlist Claude hands a host outside
         allowedDomains to the permission mode, and bypass mode allows it. srt
         intent is that an unlisted host is denied."""
-        output = json.loads(gen.generate([], config))
+        output = json.loads(gen.generate(policy(), config))
         assert output["sandbox"]["network"]["strictAllowlist"] is True
 
     def test_denied_domains_not_in_allowed_domains(
         self, gen: ClaudeGenerator, config: AppConfig
     ) -> None:
         """NETWORK/DENY must NOT add to sandbox.network.allowedDomains."""
-        rules = [
-            SecurityRule(Scope.NETWORK, Action.DENY, "evil.com", Source.SRT_NETWORK),
-        ]
-        output = json.loads(gen.generate(rules, config))
+        pol = policy(
+            {
+                "network": {
+                    "deny": ["evil.com"],
+                },
+            }
+        )
+        output = json.loads(gen.generate(pol, config))
         domains = output["sandbox"]["network"]["allowedDomains"]
         assert "evil.com" not in domains
 
     def test_empty_rules_generate_empty_sections(
         self, gen: ClaudeGenerator, config: AppConfig
     ) -> None:
-        output = json.loads(gen.generate([], config))
+        output = json.loads(gen.generate(policy(), config))
         assert output["permissions"]["deny"] == []
         assert output["permissions"]["ask"] == []
         assert output["permissions"]["allow"] == []
         assert output["sandbox"]["network"]["allowedDomains"] == []
         assert output["sandbox"]["network"]["deniedDomains"] == []
 
-    def test_network_config_all_keys_in_sandbox_output(
-        self, gen: ClaudeGenerator
+    def test_network_switches_and_extension_keys_in_sandbox_output(
+        self, gen: ClaudeGenerator, config: AppConfig
     ) -> None:
-        """US1: All 5 pass-through network keys appear in sandbox.network output."""
-        config = AppConfig(
-            network_config={
-                "allowUnixSockets": ["/var/run/docker.sock"],
-                "allowAllUnixSockets": True,
-                "allowLocalBinding": True,
-                "httpProxyPort": 8080,
-                "socksProxyPort": 1080,
+        """Core network switches and allowlisted extension keys reach sandbox.network."""
+        pol = policy(
+            {
+                "network": {
+                    "unixSockets": ["/var/run/docker.sock"],
+                    "allUnixSockets": True,
+                    "localBinding": True,
+                },
+                "extensions": {
+                    "claude": {
+                        "sandbox": {
+                            "network": {"httpProxyPort": 8080, "socksProxyPort": 1080}
+                        }
+                    }
+                },
             }
         )
-        output = json.loads(gen.generate([], config))
+        output = json.loads(gen.generate(pol, config))
         network = output["sandbox"]["network"]
         assert network["allowUnixSockets"] == ["/var/run/docker.sock"]
         assert network["allowAllUnixSockets"] is True
@@ -359,10 +440,12 @@ class TestClaudeGeneration:
         assert network["httpProxyPort"] == 8080
         assert network["socksProxyPort"] == 1080
 
-    def test_network_config_partial_keys(self, gen: ClaudeGenerator) -> None:
-        """US1: Only present pass-through keys appear in output."""
-        config = AppConfig(network_config={"allowLocalBinding": True})
-        output = json.loads(gen.generate([], config))
+    def test_network_config_partial_keys(
+        self, gen: ClaudeGenerator, config: AppConfig
+    ) -> None:
+        """Only keys the policy sets appear in output."""
+        pol = policy({"network": {"localBinding": True}})
+        output = json.loads(gen.generate(pol, config))
         network = output["sandbox"]["network"]
         assert network["allowLocalBinding"] is True
         assert "allowUnixSockets" not in network
@@ -373,7 +456,7 @@ class TestClaudeGeneration:
     ) -> None:
         """US2: When no network_config keys present, sandbox.network has only
         the owned host lists and the fixed strictAllowlist."""
-        output = json.loads(gen.generate([], config))
+        output = json.loads(gen.generate(policy(), config))
         network = output["sandbox"]["network"]
         assert sorted(network.keys()) == [
             "allowedDomains",
@@ -381,15 +464,19 @@ class TestClaudeGeneration:
             "strictAllowlist",
         ]
 
-    def test_network_config_coexists_with_domains(self, gen: ClaudeGenerator) -> None:
-        """Pass-through keys and allowedDomains coexist in sandbox.network."""
-        config = AppConfig(
-            network_config={"allowLocalBinding": True, "httpProxyPort": 8080}
+    def test_network_config_coexists_with_domains(
+        self, gen: ClaudeGenerator, config: AppConfig
+    ) -> None:
+        """Network switches and allowedDomains coexist in sandbox.network."""
+        pol = policy(
+            {
+                "network": {"allow": ["github.com"], "localBinding": True},
+                "extensions": {
+                    "claude": {"sandbox": {"network": {"httpProxyPort": 8080}}}
+                },
+            }
         )
-        rules = [
-            SecurityRule(Scope.NETWORK, Action.ALLOW, "github.com", Source.SRT_NETWORK),
-        ]
-        output = json.loads(gen.generate(rules, config))
+        output = json.loads(gen.generate(pol, config))
         network = output["sandbox"]["network"]
         assert network["allowedDomains"] == ["github.com"]
         assert network["allowLocalBinding"] is True
@@ -407,61 +494,61 @@ class TestFilesystemConfig:
     here too duplicated the Seatbelt clause expansion past ARG_MAX (E2BIG).
     """
 
-    def test_all_path_lists_are_managed_empty(self, gen: ClaudeGenerator) -> None:
+    def test_all_path_lists_are_managed_empty(
+        self, gen: ClaudeGenerator, config: AppConfig
+    ) -> None:
         """ADR 0002: allowWrite travels as Edit allow rules, not as a raw path.
 
         A relative sandbox.filesystem entry anchors at the settings-file root,
         so "." in ~/.claude/settings.json granted ~/.claude, not the project.
         """
-        config = AppConfig(
-            filesystem_config={
-                "allowWrite": [".", "/tmp"],
-                "denyWrite": ["**/.env", "**/*.pem", "/etc/ssl/certs", "~/.netrc"],
-                "denyRead": ["~/.ssh", "~/.aws", "~/.rsenv/vaults/*/envs"],
+        pol = policy(
+            {
+                "filesystem": {
+                    "write": {
+                        "allow": [".", "/tmp"],
+                        "deny": ["**/.env", "**/*.pem", "/etc/ssl/certs", "~/.netrc"],
+                    },
+                    "read": {"deny": ["~/.ssh", "~/.aws", "~/.rsenv/vaults/*/envs"]},
+                }
             }
         )
-        output = json.loads(gen.generate([], config))
+        output = json.loads(gen.generate(pol, config))
         fs = output["sandbox"]["filesystem"]
         assert fs["allowWrite"] == []
         assert fs["denyWrite"] == []
         assert fs["denyRead"] == []
-
-    def test_partial_filesystem_config(self, gen: ClaudeGenerator) -> None:
-        """denyRead-only config still yields all three managed empty lists."""
-        config = AppConfig(filesystem_config={"denyRead": ["~/.ssh"]})
-        output = json.loads(gen.generate([], config))
-        fs = output["sandbox"]["filesystem"]
-        assert fs["denyRead"] == []
-        assert fs["denyWrite"] == []
-        assert fs["allowWrite"] == []
 
     def test_empty_filesystem_config_still_emits_managed_section(
         self, gen: ClaudeGenerator, config: AppConfig
     ) -> None:
         """Section is always present so stale path lists in targets get cleared."""
-        output = json.loads(gen.generate([], config))
+        output = json.loads(gen.generate(policy(), config))
         fs = output["sandbox"]["filesystem"]
         assert fs == {"denyRead": [], "denyWrite": [], "allowWrite": []}
 
-    def test_filesystem_coexists_with_network(self, gen: ClaudeGenerator) -> None:
+    def test_filesystem_coexists_with_network(
+        self, gen: ClaudeGenerator, config: AppConfig
+    ) -> None:
         """Filesystem and network sections coexist in sandbox."""
-        config = AppConfig(
-            network_config={"allowLocalBinding": True},
-            filesystem_config={"denyRead": ["~/.ssh"]},
+        pol = policy(
+            {
+                "network": {"allow": ["github.com"], "localBinding": True},
+                "filesystem": {"read": {"deny": ["~/.ssh"]}},
+            }
         )
-        rules = [
-            SecurityRule(Scope.NETWORK, Action.ALLOW, "github.com", Source.SRT_NETWORK),
-        ]
-        output = json.loads(gen.generate(rules, config))
+        output = json.loads(gen.generate(pol, config))
         assert output["sandbox"]["network"]["allowLocalBinding"] is True
         assert output["sandbox"]["filesystem"]["denyRead"] == []
 
-    def test_unknown_filesystem_keys_pass_through(self, gen: ClaudeGenerator) -> None:
-        """Future filesystem keys (e.g. allowRead) are preserved verbatim."""
-        config = AppConfig(filesystem_config={"allowRead": ["~/x"]})
-        output = json.loads(gen.generate([], config))
+    def test_read_grants_become_allow_read(
+        self, gen: ClaudeGenerator, config: AppConfig
+    ) -> None:
+        """Table row read.allow: absolute and ~ grants reach sandbox.filesystem."""
+        pol = policy({"filesystem": {"read": {"allow": ["~/x", "/opt/data"]}}})
+        output = json.loads(gen.generate(pol, config))
         fs = output["sandbox"]["filesystem"]
-        assert fs["allowRead"] == ["~/x"]
+        assert fs["allowRead"] == ["//opt/data", "~/x"]
         assert fs["denyRead"] == []
         assert fs["denyWrite"] == []
 
@@ -469,44 +556,50 @@ class TestFilesystemConfig:
 class TestSandboxConfig:
     """US2: Top-level sandbox keys in generated output."""
 
-    def test_all_four_keys_in_output(self, gen: ClaudeGenerator) -> None:
-        """All 4 top-level sandbox keys appear in output."""
-        config = AppConfig(
-            sandbox_config={
-                "enabled": True,
-                "enableWeakerNetworkIsolation": True,
-                "enableWeakerNestedSandbox": False,
-                "ignoreViolations": {"*": ["/usr/bin"]},
+    def test_extension_sandbox_keys_in_output(
+        self, gen: ClaudeGenerator, config: AppConfig
+    ) -> None:
+        """Allowlisted top-level sandbox extension keys appear in output."""
+        pol = policy(
+            {
+                "extensions": {
+                    "claude": {
+                        "sandbox": {
+                            "enableWeakerNetworkIsolation": True,
+                            "enableWeakerNestedSandbox": False,
+                            "ignoreViolations": {"*": ["/usr/bin"]},
+                        }
+                    }
+                }
             }
         )
-        output = json.loads(gen.generate([], config))
+        output = json.loads(gen.generate(pol, config))
         sandbox = output["sandbox"]
         assert sandbox["enabled"] is True
         assert sandbox["enableWeakerNetworkIsolation"] is True
         assert sandbox["enableWeakerNestedSandbox"] is False
         assert sandbox["ignoreViolations"] == {"*": ["/usr/bin"]}
 
-    def test_partial_sandbox_config(self, gen: ClaudeGenerator) -> None:
-        """Only present sandbox keys appear in output."""
-        config = AppConfig(sandbox_config={"enabled": True})
-        output = json.loads(gen.generate([], config))
+    def test_unset_extension_keys_are_absent(
+        self, gen: ClaudeGenerator, config: AppConfig
+    ) -> None:
+        output = json.loads(gen.generate(policy(), config))
         sandbox = output["sandbox"]
-        assert sandbox["enabled"] is True
         assert "enableWeakerNetworkIsolation" not in sandbox
         assert "ignoreViolations" not in sandbox
 
     def test_sandbox_is_enabled_even_if_the_policy_does_not_say_so(
-        self, gen: ClaudeGenerator
+        self, gen: ClaudeGenerator, config: AppConfig
     ) -> None:
-        """ADR 0010: Claude treats an absent key as off, so a canonical srt
-        document without `enabled` must not leave the sandbox off."""
-        output = json.loads(gen.generate([], AppConfig(sandbox_config={})))
+        """ADR 0010: Claude treats an absent key as off; the policy has no
+        switch for it, so the generator always enables the sandbox."""
+        output = json.loads(gen.generate(policy(), config))
         assert output["sandbox"]["enabled"] is True
 
     def test_commands_may_not_be_retried_outside_the_sandbox(
         self, gen: ClaudeGenerator, config: AppConfig
     ) -> None:
-        output = json.loads(gen.generate([], config))
+        output = json.loads(gen.generate(policy(), config))
         assert output["sandbox"]["allowUnsandboxedCommands"] is False
 
     def test_a_sandbox_that_cannot_start_fails_closed(
@@ -514,16 +607,8 @@ class TestSandboxConfig:
     ) -> None:
         """ADR 0010 decision 5: Claude's default is fail-open: commands run
         unsandboxed when the sandbox cannot start."""
-        output = json.loads(gen.generate([], config))
+        output = json.loads(gen.generate(policy(), config))
         assert output["sandbox"]["failIfUnavailable"] is True
-
-    def test_a_disabled_canonical_sandbox_is_refused(
-        self, gen: ClaudeGenerator
-    ) -> None:
-        """ADR 0010: like Codex and Copilot, never generate without a sandbox."""
-        config = AppConfig(sandbox_config={"enabled": False})
-        with pytest.raises(ValueError, match="sandbox is disabled.*Claude"):
-            gen.generate([], config)
 
     def test_a_write_restores_the_posture_and_keeps_claude_only_keys(
         self, gen: ClaudeGenerator, config: AppConfig, tmp_path: Path
@@ -547,7 +632,7 @@ class TestSandboxConfig:
             )
         )
 
-        merged = selective_merge(target, json.loads(gen.generate([], config)))
+        merged = selective_merge(target, json.loads(gen.generate(policy(), config)))
 
         assert merged["sandbox"]["enabled"] is True
         assert merged["sandbox"]["allowUnsandboxedCommands"] is False
@@ -557,10 +642,12 @@ class TestSandboxConfig:
         assert merged["sandbox"]["autoAllowBashIfSandboxed"] is True
         assert merged["sandbox"]["excludedCommands"] == ["docker"]
 
-    def test_empty_ignore_violations_preserved(self, gen: ClaudeGenerator) -> None:
+    def test_empty_ignore_violations_preserved(
+        self, gen: ClaudeGenerator, config: AppConfig
+    ) -> None:
         """ignoreViolations: {} is preserved in output."""
-        config = AppConfig(sandbox_config={"ignoreViolations": {}})
-        output = json.loads(gen.generate([], config))
+        pol = policy({"extensions": {"claude": {"sandbox": {"ignoreViolations": {}}}}})
+        output = json.loads(gen.generate(pol, config))
         assert output["sandbox"]["ignoreViolations"] == {}
 
 
@@ -927,22 +1014,21 @@ class TestSelectiveMerge:
         result = selective_merge(target, generated)
         assert result["sandbox"]["autoAllowBashIfSandboxed"] is True
 
-    def test_sandbox_allowunsandboxed_preserved(self, tmp_path: Path) -> None:
-        """US4: Claude-only sandbox.allowUnsandboxedCommands preserved during merge."""
+    def test_sandbox_allowunsandboxed_is_owned_posture(
+        self, gen: ClaudeGenerator, config: AppConfig, tmp_path: Path
+    ) -> None:
+        """ADR 0010: a hand-set allowUnsandboxedCommands is restored to false."""
         existing = {
             "permissions": {"deny": [], "ask": [], "allow": []},
             "sandbox": {
-                "allowUnsandboxedCommands": False,
+                "allowUnsandboxedCommands": True,
                 "network": {"allowedDomains": []},
             },
         }
         target = tmp_path / "settings.json"
         target.write_text(json.dumps(existing))
 
-        generated = {
-            "permissions": {"deny": [], "ask": [], "allow": []},
-            "sandbox": {"network": {"allowedDomains": []}},
-        }
+        generated = json.loads(gen.generate(policy(), config))
         result = selective_merge(target, generated)
         assert result["sandbox"]["allowUnsandboxedCommands"] is False
 
@@ -983,12 +1069,20 @@ def test_read_and_write_deny_on_one_path_emit_each_rule_once(
 ) -> None:
     # The compiler implies denyWrite for every denyRead, so both rules arrive
     # for the same path; the Edit deny must not be duplicated.
-    rules = [
-        SecurityRule(Scope.READ, Action.DENY, "**/.env", Source.SRT_FILESYSTEM),
-        SecurityRule(Scope.WRITE, Action.DENY, "**/.env", Source.SRT_FILESYSTEM),
-    ]
+    pol = policy(
+        {
+            "filesystem": {
+                "read": {
+                    "deny": ["**/.env"],
+                },
+                "write": {
+                    "deny": ["**/.env"],
+                },
+            },
+        }
+    )
 
-    deny = json.loads(gen.generate(rules, config))["permissions"]["deny"]
+    deny = json.loads(gen.generate(pol, config))["permissions"]["deny"]
 
     assert deny.count("Edit(**/.env)") == 1
     assert deny.count("Read(**/.env)") == 1
@@ -1002,11 +1096,17 @@ class TestAllowWriteAsEditAllowRules:
     ) -> None:
         cache = tmp_path / "cache"
         cache.mkdir()
-        rules = [
-            SecurityRule(Scope.WRITE, Action.ALLOW, str(cache), Source.SRT_FILESYSTEM)
-        ]
+        pol = policy(
+            {
+                "filesystem": {
+                    "write": {
+                        "allow": [str(cache)],
+                    },
+                },
+            }
+        )
 
-        allow = json.loads(gen.generate(rules, config))["permissions"]["allow"]
+        allow = json.loads(gen.generate(pol, config))["permissions"]["allow"]
 
         assert f"Edit(/{cache})" in allow
         assert f"Edit(/{cache}/**)" in allow
@@ -1014,11 +1114,17 @@ class TestAllowWriteAsEditAllowRules:
     def test_home_directory_keeps_tilde(
         self, gen: ClaudeGenerator, config: AppConfig
     ) -> None:
-        rules = [
-            SecurityRule(Scope.WRITE, Action.ALLOW, "~/.gradle", Source.SRT_FILESYSTEM)
-        ]
+        pol = policy(
+            {
+                "filesystem": {
+                    "write": {
+                        "allow": ["~/.gradle"],
+                    },
+                },
+            }
+        )
 
-        allow = json.loads(gen.generate(rules, config))["permissions"]["allow"]
+        allow = json.loads(gen.generate(pol, config))["permissions"]["allow"]
 
         assert "Edit(~/.gradle)" in allow
         assert "Edit(~/.gradle/**)" in allow
@@ -1026,12 +1132,17 @@ class TestAllowWriteAsEditAllowRules:
     def test_relative_entry_stays_relative_so_it_anchors_at_the_launch_cwd(
         self, gen: ClaudeGenerator, config: AppConfig
     ) -> None:
-        rules = [
-            SecurityRule(Scope.WRITE, Action.ALLOW, ".", Source.SRT_FILESYSTEM),
-            SecurityRule(Scope.WRITE, Action.ALLOW, ".git", Source.SRT_FILESYSTEM),
-        ]
+        pol = policy(
+            {
+                "filesystem": {
+                    "write": {
+                        "allow": [".", ".git"],
+                    },
+                },
+            }
+        )
 
-        allow = json.loads(gen.generate(rules, config))["permissions"]["allow"]
+        allow = json.loads(gen.generate(pol, config))["permissions"]["allow"]
 
         assert "Edit(.)" in allow
         assert "Edit(./**)" in allow
@@ -1041,25 +1152,35 @@ class TestAllowWriteAsEditAllowRules:
     def test_glob_entry_is_emitted_bare_only(
         self, gen: ClaudeGenerator, config: AppConfig
     ) -> None:
-        rules = [
-            SecurityRule(
-                Scope.WRITE, Action.ALLOW, "~/.cache/*/x", Source.SRT_FILESYSTEM
-            )
-        ]
+        pol = policy(
+            {
+                "filesystem": {
+                    "write": {
+                        "allow": ["~/.cache/*/x"],
+                    },
+                },
+            }
+        )
 
-        allow = json.loads(gen.generate(rules, config))["permissions"]["allow"]
+        allow = json.loads(gen.generate(pol, config))["permissions"]["allow"]
 
         assert allow == ["Edit(~/.cache/*/x)"]
 
     def test_overlapping_deny_is_still_emitted_so_deny_wins_at_runtime(
         self, gen: ClaudeGenerator, config: AppConfig
     ) -> None:
-        rules = [
-            SecurityRule(Scope.WRITE, Action.ALLOW, ".", Source.SRT_FILESYSTEM),
-            SecurityRule(Scope.WRITE, Action.DENY, "./xxx/x.md", Source.SRT_FILESYSTEM),
-        ]
+        pol = policy(
+            {
+                "filesystem": {
+                    "write": {
+                        "allow": ["."],
+                        "deny": ["./xxx/x.md"],
+                    },
+                },
+            }
+        )
 
-        output = json.loads(gen.generate(rules, config))
+        output = json.loads(gen.generate(pol, config))
 
         assert "Edit(.)" in output["permissions"]["allow"]
         assert "Edit(./xxx/x.md)" in output["permissions"]["deny"]
@@ -1113,9 +1234,8 @@ class TestEditAllowOwnership:
         target.write_text(
             json.dumps({"sandbox": {"filesystem": {"allowWrite": [".", ".git"]}}})
         )
-        generated = json.loads(
-            gen.generate([], AppConfig(filesystem_config={"allowWrite": [".", ".git"]}))
-        )
+        pol = policy({"filesystem": {"write": {"allow": [".", ".git"]}}})
+        generated = json.loads(gen.generate(pol, AppConfig()))
 
         result = selective_merge(target, generated)
 
@@ -1126,9 +1246,9 @@ class TestEditAllowDiff:
     def test_missing_and_stale_edit_allows_are_drift(
         self, gen: ClaudeGenerator, config: AppConfig, tmp_path: Path
     ) -> None:
-        rules = [SecurityRule(Scope.WRITE, Action.ALLOW, ".", Source.SRT_FILESYSTEM)]
+        pol = policy({"filesystem": {"write": {"allow": ["."]}}})
         target = tmp_path / "settings.json"
-        generated = json.loads(gen.generate(rules, config))
+        generated = json.loads(gen.generate(pol, config))
         generated["permissions"]["allow"] = [
             "Edit(./**)",
             "Edit(~/stale)",
@@ -1136,7 +1256,7 @@ class TestEditAllowDiff:
         ]
         target.write_text(json.dumps(generated))
 
-        result = gen.diff(rules, target, config)
+        result = gen.diff(pol, target, config)
 
         assert "Edit(.)" in result.missing
         assert "Edit(~/stale)" in result.extra
@@ -1147,46 +1267,59 @@ class TestOwnedSandboxKeysFollowThePolicy:
     """ADR 0010: the profile alone decides the output, also when it drops a key."""
 
     def test_a_loosening_the_policy_no_longer_has_is_removed(
-        self, gen: ClaudeGenerator, tmp_path: Path
+        self, gen: ClaudeGenerator, config: AppConfig, tmp_path: Path
     ) -> None:
-        loose = AppConfig(
-            network_config={
-                "allowUnixSockets": ["/var/run/docker.sock"],
-                "allowAllUnixSockets": True,
-                "allowLocalBinding": True,
-                "allowMachLookup": ["com.apple.x"],
-                "httpProxyPort": 8080,
-                "socksProxyPort": 1080,
-            },
-            sandbox_config={
-                "enableWeakerNetworkIsolation": True,
-                "enableWeakerNestedSandbox": True,
-                "ignoreViolations": {"*": ["/usr/bin"]},
-            },
+        loose = policy(
+            {
+                "network": {
+                    "unixSockets": ["/var/run/docker.sock"],
+                    "allUnixSockets": True,
+                    "localBinding": True,
+                },
+                "filesystem": {"read": {"allow": ["~/pub"]}},
+                "extensions": {
+                    "claude": {
+                        "sandbox": {
+                            "network": {
+                                "allowMachLookup": ["com.apple.x"],
+                                "httpProxyPort": 8080,
+                                "socksProxyPort": 1080,
+                            },
+                            "enableWeakerNetworkIsolation": True,
+                            "enableWeakerNestedSandbox": True,
+                            "ignoreViolations": {"*": ["/usr/bin"]},
+                        }
+                    }
+                },
+            }
         )
-        strict = AppConfig()
+        strict = policy()
         target = tmp_path / "settings.json"
-        target.write_text(gen.generate([], loose))
+        target.write_text(gen.generate(loose, config))
 
-        merged = selective_merge(target, json.loads(gen.generate([], strict)))
+        merged = selective_merge(target, json.loads(gen.generate(strict, config)))
 
-        assert merged["sandbox"] == json.loads(gen.generate([], strict))["sandbox"]
+        assert merged["sandbox"] == json.loads(gen.generate(strict, config))["sandbox"]
 
     def test_diff_is_clean_after_writing_a_stricter_profile(
-        self, gen: ClaudeGenerator, tmp_path: Path
+        self, gen: ClaudeGenerator, config: AppConfig, tmp_path: Path
     ) -> None:
-        loose = AppConfig(
-            network_config={"allowAllUnixSockets": True},
-            sandbox_config={"enableWeakerNestedSandbox": True},
+        loose = policy(
+            {
+                "network": {"allUnixSockets": True},
+                "extensions": {
+                    "claude": {"sandbox": {"enableWeakerNestedSandbox": True}}
+                },
+            }
         )
-        strict = AppConfig()
+        strict = policy()
         target = tmp_path / "settings.json"
-        target.write_text(gen.generate([], loose))
+        target.write_text(gen.generate(loose, config))
 
-        merged = selective_merge(target, json.loads(gen.generate([], strict)))
+        merged = selective_merge(target, json.loads(gen.generate(strict, config)))
         target.write_text(json.dumps(merged))
 
-        result = gen.diff([], target, strict)
+        result = gen.diff(strict, target, config)
         assert result.matched, (result.missing, result.extra)
 
 
@@ -1197,13 +1330,13 @@ class TestFixedNetworkPostureDiff:
     def test_a_relaxed_posture_is_drift(
         self, gen: ClaudeGenerator, config: AppConfig, tmp_path: Path
     ) -> None:
-        settings = json.loads(gen.generate([], config))
+        settings = json.loads(gen.generate(policy(), config))
         settings["sandbox"]["failIfUnavailable"] = False
         settings["sandbox"]["network"]["strictAllowlist"] = False
         target = tmp_path / "settings.json"
         target.write_text(json.dumps(settings))
 
-        result = gen.diff([], target, config)
+        result = gen.diff(policy(), target, config)
 
         assert "sandbox.config:failIfUnavailable" in result.missing
         assert "network.config:strictAllowlist" in result.missing
@@ -1212,15 +1345,19 @@ class TestFixedNetworkPostureDiff:
     def test_missing_and_stale_denied_hosts_are_drift(
         self, gen: ClaudeGenerator, config: AppConfig, tmp_path: Path
     ) -> None:
-        rules = [
-            SecurityRule(Scope.NETWORK, Action.DENY, "evil.com", Source.SRT_NETWORK),
-        ]
-        settings = json.loads(gen.generate(rules, config))
+        pol = policy(
+            {
+                "network": {
+                    "deny": ["evil.com"],
+                },
+            }
+        )
+        settings = json.loads(gen.generate(pol, config))
         settings["sandbox"]["network"]["deniedDomains"] = ["stale.example"]
         target = tmp_path / "settings.json"
         target.write_text(json.dumps(settings))
 
-        result = gen.diff(rules, target, config)
+        result = gen.diff(pol, target, config)
 
         assert "network.denied:evil.com" in result.missing
         assert "network.denied:stale.example" in result.extra
@@ -1244,11 +1381,15 @@ class TestDroppedDeniedHostsAreWarned:
             )
         )
         config = AppConfig(claude_settings_path=target)
-        rules = [
-            SecurityRule(Scope.NETWORK, Action.DENY, "evil.com", Source.SRT_NETWORK),
-        ]
+        pol = policy(
+            {
+                "network": {
+                    "deny": ["evil.com"],
+                },
+            }
+        )
 
-        warnings = gen.compatibility_warnings(rules, config)
+        warnings = gen.compatibility_warnings(pol, config)
 
         assert len(warnings) == 1
         assert "tracker.example" in warnings[0]
@@ -1263,18 +1404,22 @@ class TestDroppedDeniedHostsAreWarned:
             json.dumps({"sandbox": {"network": {"deniedDomains": ["evil.com"]}}})
         )
         config = AppConfig(claude_settings_path=target)
-        rules = [
-            SecurityRule(Scope.NETWORK, Action.DENY, "evil.com", Source.SRT_NETWORK),
-        ]
+        pol = policy(
+            {
+                "network": {
+                    "deny": ["evil.com"],
+                },
+            }
+        )
 
-        assert gen.compatibility_warnings(rules, config) == []
+        assert gen.compatibility_warnings(pol, config) == []
 
     def test_a_missing_settings_file_is_not_warned(
         self, gen: ClaudeGenerator, tmp_path: Path
     ) -> None:
         config = AppConfig(claude_settings_path=tmp_path / "settings.json")
 
-        assert gen.compatibility_warnings([], config) == []
+        assert gen.compatibility_warnings(policy(), config) == []
 
 
 class TestMalformedSettingsSections:
@@ -1315,9 +1460,282 @@ class TestMalformedSettingsSections:
     ) -> None:
         target = tmp_path / "settings.json"
         target.write_text(json.dumps(document))
-        generated = json.loads(gen.generate([], config))
+        generated = json.loads(gen.generate(policy(), config))
 
         with pytest.raises(ValueError, match=rf"settings\.json: {key} must be"):
             selective_merge(target, generated)
         with pytest.raises(ValueError, match=rf"settings\.json: {key} must be"):
-            gen.diff([], target, config)
+            gen.diff(policy(), target, config)
+
+
+def _codes(findings) -> set[tuple[str, str, str]]:
+    return {(f.code, f.fidelity.value, f.rule) for f in findings}
+
+
+class TestTranslationTable:
+    """FR-040/FR-041: the Claude column of the translation table."""
+
+    def test_mode_off_is_strict_with_an_empty_list(
+        self, gen: ClaudeGenerator, config: AppConfig
+    ) -> None:
+        output = json.loads(gen.generate(policy({"network": {"mode": "off"}}), config))
+        assert output["sandbox"]["network"]["allowedDomains"] == []
+        assert output["sandbox"]["network"]["strictAllowlist"] is True
+
+    def test_apex_and_subdomains_is_split(
+        self, gen: ClaudeGenerator, config: AppConfig
+    ) -> None:
+        pol = policy({"network": {"allow": ["**.x.com"]}})
+        output = json.loads(gen.generate(pol, config))
+        assert output["sandbox"]["network"]["allowedDomains"] == ["*.x.com", "x.com"]
+        assert "WebFetch(domain:x.com)" in output["permissions"]["allow"]
+        assert ("host-apex-split", "approx", "**.x.com") in _codes(
+            gen.findings(pol, config)
+        )
+
+    def test_cidr_allow_dropped_safely_and_deny_unsafely(
+        self, gen: ClaudeGenerator, config: AppConfig
+    ) -> None:
+        pol = policy(
+            {"network": {"allow": ["x.com", "10.0.0.0/8"], "deny": ["192.168.0.0/16"]}}
+        )
+        output = json.loads(gen.generate(pol, config))
+        assert output["sandbox"]["network"]["allowedDomains"] == ["x.com"]
+        assert output["sandbox"]["network"]["deniedDomains"] == []
+        codes = _codes(gen.findings(pol, config))
+        assert ("cidr-allow-dropped", "lossy-safe", "10.0.0.0/8") in codes
+        assert ("cidr-deny-dropped", "lossy-unsafe", "192.168.0.0/16") in codes
+
+    def test_relative_read_grant_is_dropped(
+        self, gen: ClaudeGenerator, config: AppConfig
+    ) -> None:
+        pol = policy({"filesystem": {"read": {"allow": ["docs"]}}})
+        output = json.loads(gen.generate(pol, config))
+        assert "allowRead" not in output["sandbox"]["filesystem"]
+        assert ("path-relative-dropped", "lossy-safe", "docs") in _codes(
+            gen.findings(pol, config)
+        )
+
+    def test_read_default_deny_blocks_reads_outside_working_directories(
+        self, gen: ClaudeGenerator, config: AppConfig
+    ) -> None:
+        pol = policy({"filesystem": {"read": {"default": "deny", "allow": ["~/dev"]}}})
+        output = json.loads(gen.generate(pol, config))
+        assert output["permissions"]["blockReadsOutsideWorkingDirectories"] is True
+        assert output["sandbox"]["filesystem"]["allowRead"] == ["~/dev"]
+        assert ("read-default-workdir", "approx", "filesystem.read.default") in _codes(
+            gen.findings(pol, config)
+        )
+
+    def test_local_binding_and_sockets_are_approx(
+        self, gen: ClaudeGenerator, config: AppConfig
+    ) -> None:
+        pol = policy({"network": {"localBinding": True, "unixSockets": ["~/a.sock"]}})
+        codes = {code for code, _, _ in _codes(gen.findings(pol, config))}
+        assert {"local-binding-macos-only", "unix-socket-platform"} <= codes
+
+    def test_command_allow_is_not_emitted(
+        self, gen: ClaudeGenerator, config: AppConfig
+    ) -> None:
+        pol = policy({"commands": {"allow": ["make test"]}})
+        output = json.loads(gen.generate(pol, config))
+        assert not any("make test" in e for e in output["permissions"]["allow"])
+        assert ("command-allow-skipped", "lossy-safe", "make test") in _codes(
+            gen.findings(pol, config)
+        )
+
+    def test_unconfined_tools_are_reported_and_never_refuse(
+        self, gen: ClaudeGenerator, config: AppConfig
+    ) -> None:
+        assert ("posture-unconfined-tools", "unsupported", "posture") in _codes(
+            gen.findings(policy(), config)
+        )
+
+
+class TestOwnedReadKeys:
+    """FR-125: blockReadsOutsideWorkingDirectories and allowRead are owned."""
+
+    def test_removed_when_the_policy_no_longer_needs_them(
+        self, gen: ClaudeGenerator, config: AppConfig, tmp_path: Path
+    ) -> None:
+        strict = policy(
+            {"filesystem": {"read": {"default": "deny", "allow": ["~/dev"]}}}
+        )
+        target = tmp_path / "settings.json"
+        target.write_text(gen.generate(strict, config))
+
+        merged = selective_merge(target, json.loads(gen.generate(policy(), config)))
+
+        assert "blockReadsOutsideWorkingDirectories" not in merged["permissions"]
+        assert "allowRead" not in merged["sandbox"]["filesystem"]
+
+    def test_diff_reports_them(
+        self, gen: ClaudeGenerator, config: AppConfig, tmp_path: Path
+    ) -> None:
+        target = tmp_path / "settings.json"
+        target.write_text(gen.generate(policy(), config))
+        strict = policy(
+            {"filesystem": {"read": {"default": "deny", "allow": ["~/dev"]}}}
+        )
+
+        result = gen.diff(strict, target, config)
+
+        assert (
+            "permissions.config:blockReadsOutsideWorkingDirectories" in result.missing
+        )
+        assert "filesystem.config:allowRead" in result.missing
+
+
+DENY = frozenset({"deny"})
+MASKED = {
+    "network": {"allow": ["jira.example.com", "pypi.org"]},
+    "credentials": {
+        "envVars": {
+            "OPENAI_API_KEY": {"mode": "deny"},
+            "JIRA_TOKEN": {"mode": "mask", "injectHosts": ["jira.example.com"]},
+        }
+    },
+}
+
+
+def _with_features(features: frozenset[str]) -> AppConfig:
+    return AppConfig(credential_features={"claude": features})
+
+
+class TestCredentials:
+    """FR-120–FR-124, FR-103, FR-104."""
+
+    def test_deny_is_the_default_feature(self, gen: ClaudeGenerator) -> None:
+        pol = policy({"credentials": {"envVars": {"A": {"mode": "deny"}}}})
+        output = json.loads(gen.generate(pol, AppConfig()))
+        assert output["sandbox"]["credentials"] == {
+            "envVars": [{"name": "A", "mode": "deny"}]
+        }
+
+    def test_no_entry_no_key(self, gen: ClaudeGenerator, config: AppConfig) -> None:
+        output = json.loads(gen.generate(policy(), config))
+        assert "credentials" not in output["sandbox"]
+
+    def test_mask_without_mask_feature_is_denied(self, gen: ClaudeGenerator) -> None:
+        config = _with_features(DENY)
+        pol = policy(MASKED)
+        output = json.loads(gen.generate(pol, config))
+        assert output["sandbox"]["credentials"]["envVars"] == [
+            {"name": "JIRA_TOKEN", "mode": "deny"},
+            {"name": "OPENAI_API_KEY", "mode": "deny"},
+        ]
+        assert "tlsTerminate" not in output["sandbox"]["network"]
+        assert ("credential-mask-as-deny", "lossy-safe", "JIRA_TOKEN") in _codes(
+            gen.findings(pol, config)
+        )
+
+    def test_without_any_feature_variables_stay_visible(
+        self, gen: ClaudeGenerator
+    ) -> None:
+        config = _with_features(frozenset())
+        pol = policy(MASKED)
+        output = json.loads(gen.generate(pol, config))
+        assert "credentials" not in output["sandbox"]
+        codes = _codes(gen.findings(pol, config))
+        assert ("credential-visible", "lossy-unsafe", "JIRA_TOKEN") in codes
+        assert ("credential-visible", "lossy-unsafe", "OPENAI_API_KEY") in codes
+
+    def test_mask_without_tls_terminate_terminates_every_host(
+        self, gen: ClaudeGenerator
+    ) -> None:
+        config = _with_features(frozenset({"deny", "mask"}))
+        pol = policy(MASKED)
+        output = json.loads(gen.generate(pol, config))
+        assert output["sandbox"]["credentials"]["envVars"][0] == {
+            "name": "JIRA_TOKEN",
+            "mode": "mask",
+            "injectHosts": ["jira.example.com"],
+        }
+        assert "tlsTerminate" not in output["sandbox"]["network"]
+        assert ("credential-terminates-all", "approx", "mask") in _codes(
+            gen.findings(pol, config)
+        )
+
+    def test_tls_terminate_emits_the_derived_scope(self, gen: ClaudeGenerator) -> None:
+        config = _with_features(frozenset({"deny", "mask", "tls-terminate"}))
+        pol = policy(MASKED)
+        output = json.loads(gen.generate(pol, config))
+        assert output["sandbox"]["network"]["tlsTerminate"] == {
+            "excludeDomains": ["pypi.org"]
+        }
+        assert ("credential-tls-scope-dropped", "approx", "tlsTerminate") in _codes(
+            gen.findings(pol, config)
+        )
+
+    def test_merge_replaces_entries_and_keeps_other_credential_keys(
+        self, gen: ClaudeGenerator, tmp_path: Path
+    ) -> None:
+        target = tmp_path / "settings.json"
+        target.write_text(
+            json.dumps(
+                {
+                    "sandbox": {
+                        "credentials": {
+                            "envVars": [{"name": "STALE", "mode": "deny"}],
+                            "files": ["kept"],
+                        },
+                        "network": {"tlsTerminate": {"excludeDomains": ["x"]}},
+                    }
+                }
+            )
+        )
+        pol = policy({"credentials": {"envVars": {"A": {"mode": "deny"}}}})
+
+        merged = selective_merge(target, json.loads(gen.generate(pol, AppConfig())))
+
+        assert merged["sandbox"]["credentials"] == {
+            "envVars": [{"name": "A", "mode": "deny"}],
+            "files": ["kept"],
+        }
+        assert "tlsTerminate" not in merged["sandbox"]["network"]
+
+    def test_merge_removes_the_key_when_no_entry_remains(
+        self, gen: ClaudeGenerator, config: AppConfig, tmp_path: Path
+    ) -> None:
+        target = tmp_path / "settings.json"
+        target.write_text(
+            json.dumps(
+                {
+                    "sandbox": {
+                        "credentials": {"envVars": [{"name": "A", "mode": "deny"}]}
+                    }
+                }
+            )
+        )
+        merged = selective_merge(target, json.loads(gen.generate(policy(), config)))
+        assert "credentials" not in merged["sandbox"]
+
+    def test_diff_names_missing_and_stale_variables(
+        self, gen: ClaudeGenerator, tmp_path: Path
+    ) -> None:
+        target = tmp_path / "settings.json"
+        target.write_text(
+            json.dumps(
+                {
+                    "sandbox": {
+                        "credentials": {"envVars": [{"name": "OLD", "mode": "deny"}]}
+                    }
+                }
+            )
+        )
+        pol = policy({"credentials": {"envVars": {"NEW": {"mode": "deny"}}}})
+
+        result = gen.diff(pol, target, AppConfig())
+
+        assert "credentials:NEW" in result.missing
+        assert "credentials:OLD" in result.extra
+
+    def test_diff_treats_absent_and_empty_as_equal(
+        self, gen: ClaudeGenerator, config: AppConfig, tmp_path: Path
+    ) -> None:
+        settings = json.loads(gen.generate(policy(), config))
+        settings["sandbox"]["credentials"] = {"envVars": []}
+        target = tmp_path / "settings.json"
+        target.write_text(json.dumps(settings))
+
+        assert gen.diff(policy(), target, config).matched

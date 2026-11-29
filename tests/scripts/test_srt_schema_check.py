@@ -46,7 +46,7 @@ def test_reports_a_new_srt_key_twsrt_does_not_know() -> None:
     known = {"": {"network"}, "network": {"allowedDomains"}}
 
     assert srt_schema_check.drift(schema, known, twsrt_only=set()) == [
-        "new in srt, add to _SRT_SCHEMA_KEYS: network.strictAllowlist"
+        "new in srt, add to SRT_SCHEMA_KEYS: network.strictAllowlist"
     ]
 
 
@@ -55,7 +55,7 @@ def test_reports_a_key_srt_dropped_that_twsrt_still_lists() -> None:
     known = {"": {"network", "filesystem", "allowPty"}}
 
     assert srt_schema_check.drift(schema, known, twsrt_only=set()) == [
-        "gone from srt, remove from _SRT_SCHEMA_KEYS: allowPty"
+        "gone from srt, remove from SRT_SCHEMA_KEYS: allowPty"
     ]
 
 

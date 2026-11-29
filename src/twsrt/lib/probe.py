@@ -15,12 +15,12 @@ import shlex
 import shutil
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import Mapping, Callable
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from typing import Any
 
-from twsrt.lib.models import Action, Scope, SrtResult
 
 # Child of the CLI's "twsrt" logger: --verbose shows every subprocess as a
 # copyable command line, its exit code, and every derivation decision.
@@ -90,8 +90,20 @@ _KIND_SECTIONS = {
     "write-allow": "allowWrite",
     "net-allow": "allowedDomains",
     "net-deny": "deniedDomains",
+    "env-deny": "credentials",
+    "env-mask": "credentials",
 }
-SECTIONS = tuple(_KIND_SECTIONS.values())
+# The sections `twsrt test` selects with one option each, in option order.
+SECTIONS = (
+    "denyRead",
+    "denyWrite",
+    "allowWrite",
+    "allowedDomains",
+    "deniedDomains",
+    "credentials",
+)
+# A masked variable's placeholder inside the sandbox starts with this (FR-162).
+MASK_PREFIX = "fake_value_"
 
 
 @dataclass
@@ -112,37 +124,49 @@ class ProbeResult:
 
 
 def derive_probes(
-    srt: SrtResult,
+    srt: dict[str, Any],
     cwd: Path,
     home: Path,
     scratch: Path,
     *,
     scratch_in: ScratchFactory | None = None,
+    environ: Mapping[str, str] | None = None,
 ) -> list[Probe]:
-    """Turn the effective SRT rules into concrete probes, grouped by kind.
+    """Turn the srt rendering into concrete probes, grouped by kind (MD16).
 
     scratch_in(base) creates a fresh witness directory below base, owned and
     cleaned up by the caller; it is needed when an absolute or ~ deny glob
     does not cover the scratch dir. Without it such globs are skipped.
+    environ is twsrt's own environment: a credential probe needs the variable
+    set there to have something to remove or mask (FR-160, FR-162).
     """
-    read_deny = _patterns(srt, Scope.READ, Action.DENY)
-    write_deny = _patterns(srt, Scope.WRITE, Action.DENY)
-    write_allow = _patterns(srt, Scope.WRITE, Action.ALLOW)
-    net_allow = _patterns(srt, Scope.NETWORK, Action.ALLOW)
-    net_deny = _patterns(srt, Scope.NETWORK, Action.DENY)
+    read_deny = _list(srt, "filesystem", "denyRead")
+    # ponytail: glob allowRead entries are not matched; a witness under one
+    # reads as a FAIL. Upgrade: match them with srt's glob semantics.
+    reopened = [
+        _expand(pattern, cwd, home)
+        for pattern in _list(srt, "filesystem", "allowRead")
+        if not _is_glob(pattern)
+    ]
+    write_deny = _list(srt, "filesystem", "denyWrite")
+    write_allow = _list(srt, "filesystem", "allowWrite")
+    net_allow = _list(srt, "network", "allowedDomains")
+    net_deny = _list(srt, "network", "deniedDomains")
+    credentials = _list(srt, "credentials", "envVars")
 
     log.debug(
         "deriving probes: denyRead=%d denyWrite=%d allowWrite=%d "
-        "allowedDomains=%d deniedDomains=%d",
+        "allowedDomains=%d deniedDomains=%d credentials=%d",
         len(read_deny),
         len(write_deny),
         len(write_allow),
         len(net_allow),
         len(net_deny),
+        len(credentials),
     )
     probes: list[Probe] = []
     for pattern in read_deny:
-        probes.extend(_read_deny(pattern, cwd, home))
+        probes.extend(_read_deny(pattern, cwd, home, reopened))
     writable = _writable_dirs(write_allow, cwd, home)
     probes.extend(
         _write_deny(pattern, cwd, home, scratch, writable, scratch_in)
@@ -152,16 +176,18 @@ def derive_probes(
     probes.extend(_network(host, "net-allow", Expect.ALLOW) for host in net_allow)
     probes.extend(_network(host, "net-deny", Expect.DENY) for host in net_deny)
     probes.append(_allowlist_canary(net_allow))
+    environment = os.environ if environ is None else environ
+    probes.extend(_credential(entry, environment) for entry in credentials)
     return probes
 
 
-def scratch_root(srt: SrtResult, cwd: Path, home: Path) -> Path:
+def scratch_root(srt: dict[str, Any], cwd: Path, home: Path) -> Path:
     """Where write-deny probe files go: the first concrete allowWrite directory.
 
     A deny glob can only be witnessed where writing is otherwise allowed;
     falling back to cwd keeps the run going when no allowWrite entry exists.
     """
-    writable = _writable_dirs(_patterns(srt, Scope.WRITE, Action.ALLOW), cwd, home)
+    writable = _writable_dirs(_list(srt, "filesystem", "allowWrite"), cwd, home)
     if writable:
         log.debug("scratch root: %s (first allowWrite directory)", writable[0])
         return writable[0]
@@ -169,15 +195,33 @@ def scratch_root(srt: SrtResult, cwd: Path, home: Path) -> Path:
     return cwd
 
 
-def _patterns(srt: SrtResult, scope: Scope, action: Action) -> list[str]:
-    return [
-        rule.pattern
-        for rule in srt.rules
-        if rule.scope is scope and rule.action is action
-    ]
+def _list(srt: dict[str, Any], section: str, key: str) -> list[Any]:
+    value = srt.get(section, {}).get(key, [])
+    return value if isinstance(value, list) else []
 
 
-def _read_deny(pattern: str, cwd: Path, home: Path) -> list[Probe]:
+def _credential(entry: dict[str, Any], environ: Mapping[str, str]) -> Probe:
+    """Presence or prefix checks only: no command expands the value (FR-161)."""
+    name = entry["name"]
+    masked = entry.get("mode") == "mask"
+    kind = "env-mask" if masked else "env-deny"
+    expect = Expect.ALLOW if masked else Expect.DENY
+    if name not in environ:
+        return _skip(kind, name, expect, f"{name} is unset in twsrt's environment")
+    if masked:
+        # The control run would see the real value, which never has the
+        # prefix; presence there is the derivation check above.
+        command = f'case "${{{name}-}}" in {MASK_PREFIX}*) exit 0;; esac; exit 1'
+        return Probe(kind, name, command, expect, control=False)
+    # Set in the control run, unset inside the sandbox.
+    return Probe(kind, name, f'test -n "${{{name}+set}}"', expect)
+
+
+def _read_deny(
+    pattern: str, cwd: Path, home: Path, reopened: list[Path]
+) -> list[Probe]:
+    """srt's allowRead wins over an equally or less specific denyRead and
+    loses to a more specific one: only paths below the deny are carved out."""
     if _is_glob(pattern):
         return [
             _skip("read-deny", pattern, Expect.DENY, "glob pattern: no concrete probe")
@@ -185,8 +229,13 @@ def _read_deny(pattern: str, cwd: Path, home: Path) -> list[Probe]:
     path = _expand(pattern, cwd, home)
     if not path.exists():
         return [_skip("read-deny", pattern, Expect.DENY, "path not present on host")]
+    if path in reopened:
+        return [
+            _skip("read-deny", pattern, Expect.DENY, f"allowRead reopens all of {path}")
+        ]
 
-    subject = path if path.is_file() else _first_file(path)
+    carved_out = {r for r in reopened if path in r.parents}
+    subject = path if path.is_file() else _first_file(path, carved_out)
     if subject == path:
         log.debug("read-deny %s: %s is a file, probing it", pattern, path)
     elif subject is None:
@@ -218,13 +267,16 @@ def _read_command(directory_or_file: Path, subject: Path | None) -> str:
     return f"head -c 1 -- {shlex.quote(str(subject))}"
 
 
-def _first_file(directory: Path) -> Path | None:
-    """First regular file below *directory*, deterministic, bounded depth."""
+def _first_file(directory: Path, excluded: set[Path]) -> Path | None:
+    """First regular file below *directory* and outside *excluded*,
+    deterministic, bounded depth."""
     base_depth = len(directory.parts)
     for root, dirs, files in os.walk(directory):
-        dirs.sort()
+        dirs[:] = sorted(d for d in dirs if Path(root) / d not in excluded)
         for name in sorted(files):
             candidate = Path(root) / name
+            if candidate in excluded:
+                continue
             if candidate.is_file() and not candidate.is_symlink():
                 return candidate
         if len(Path(root).parts) - base_depth >= _WALK_DEPTH:

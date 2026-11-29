@@ -1,0 +1,11 @@
+// migrated from bash/base.jsonc
+{
+  "commands": {
+    "deny": [
+      "sudo"
+    ],
+    "ask": [
+      "git push"
+    ]
+  }
+}

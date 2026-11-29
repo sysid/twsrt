@@ -1,0 +1,6 @@
+{
+  "model": "opus",
+  "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "echo done" }] }] },
+  "permissions": { "allow": ["mcp__example__tool", "Bash(make test)"], "deny": ["Bash(stale)"] },
+  "sandbox": { "excludedCommands": ["docker"], "autoAllowBashIfSandboxed": true }
+}

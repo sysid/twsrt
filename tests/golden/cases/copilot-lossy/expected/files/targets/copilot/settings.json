@@ -1,0 +1,54 @@
+{
+  "sandbox": {
+    "enabled": true,
+    "allowBypass": false,
+    "addCurrentWorkingDirectory": true,
+    "allowDevToolAccess": true,
+    "sandboxMcpServers": true,
+    "sandboxLspServers": true,
+    "sandboxExtensions": true,
+    "auth": {
+      "git": true,
+      "gh": true
+    },
+    "userPolicy": {
+      "filesystem": {
+        "readwritePaths": [
+          "<ROOT>/home/dev"
+        ],
+        "readonlyPaths": [
+          "<ROOT>/config.toml",
+          "<ROOT>/out/policy.json",
+          "<ROOT>/out/srt-settings.json",
+          "<ROOT>/policy/bash-base.jsonc",
+          "<ROOT>/policy/read-default.jsonc",
+          "<ROOT>/policy/srt-base.jsonc",
+          "<ROOT>/targets/copilot/settings.json",
+          "<ROOT>/targets/jetbrains/IntelliJIdea2026.2/options/github-copilot.xml"
+        ],
+        "deniedPaths": []
+      },
+      "network": {
+        "allowOutbound": true,
+        "allowLocalNetwork": true,
+        "allowedHosts": [
+          "*.example.org",
+          "api.example.com"
+        ],
+        "blockedHosts": [
+          "bad.example.org"
+        ]
+      },
+      "seatbelt": {
+        "keychainAccess": false
+      }
+    }
+  },
+  "allowedUrls": [
+    "*.example.org",
+    "api.example.com:443"
+  ],
+  "deniedUrls": [
+    "bad.example.org"
+  ]
+}

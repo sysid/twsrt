@@ -7,31 +7,39 @@ from pathlib import Path
 
 import pytest
 
+from tests.lib.policies import policy
 from twsrt.lib.codex import CodexGenerator
-from twsrt.lib.models import Action, AppConfig, Scope, SecurityRule, Source
+from twsrt.lib.models import AppConfig
 
 
-def _rule(scope: Scope, action: Action, pattern: str) -> SecurityRule:
-    source = (
-        Source.BASH_RULES
-        if scope == Scope.EXECUTE
-        else (Source.SRT_NETWORK if scope == Scope.NETWORK else Source.SRT_FILESYSTEM)
-    )
-    return SecurityRule(scope, action, pattern, source)
+def _messages(pol, config: AppConfig) -> list[str]:
+    """Finding messages and target warnings: everything a user is told."""
+    generator = CodexGenerator()
+    findings = [finding.message for finding in generator.findings(pol, config)]
+    return findings + generator.compatibility_warnings(pol, config)
 
 
 class TestCodexProfileGeneration:
     def test_generates_local_hardening_and_filesystem_profile(self) -> None:
-        rules = [
-            _rule(Scope.WRITE, Action.ALLOW, "."),
-            _rule(Scope.WRITE, Action.ALLOW, "~/.gradle"),
-            _rule(Scope.WRITE, Action.ALLOW, "/private/tmp"),
-            _rule(Scope.WRITE, Action.ALLOW, "~/dev/private/**"),
-            _rule(Scope.WRITE, Action.ALLOW, "~/dev/private"),
-            _rule(Scope.WRITE, Action.DENY, "**/.env"),
-            _rule(Scope.WRITE, Action.DENY, "~/notes.txt"),
-            _rule(Scope.READ, Action.DENY, "~/.ssh"),
-        ]
+        rules = policy(
+            {
+                "filesystem": {
+                    "write": {
+                        "allow": [
+                            ".",
+                            "~/.gradle",
+                            "/private/tmp",
+                            "~/dev/private/**",
+                            "~/dev/private",
+                        ],
+                        "deny": ["**/.env", "~/notes.txt"],
+                    },
+                    "read": {
+                        "deny": ["~/.ssh"],
+                    },
+                },
+            }
+        )
 
         generated = tomllib.loads(CodexGenerator().generate_config(rules, AppConfig()))
 
@@ -52,12 +60,16 @@ class TestCodexProfileGeneration:
         assert profile["filesystem"]["~/.ssh"] == "deny"
 
     def test_named_relative_allow_write_emits_workspace_filesystem_rule(self) -> None:
-        rules = [
-            _rule(Scope.WRITE, Action.ALLOW, ".git"),
-            _rule(Scope.WRITE, Action.ALLOW, "generated"),
-            _rule(Scope.WRITE, Action.DENY, ".git/config"),
-            _rule(Scope.WRITE, Action.DENY, ".git/hooks"),
-        ]
+        rules = policy(
+            {
+                "filesystem": {
+                    "write": {
+                        "allow": [".git", "generated"],
+                        "deny": [".git/config", ".git/hooks"],
+                    },
+                },
+            }
+        )
 
         generated = tomllib.loads(CodexGenerator().generate_config(rules, AppConfig()))
 
@@ -67,26 +79,8 @@ class TestCodexProfileGeneration:
         assert workspace[".git/config"] == "read"
         assert workspace[".git/hooks"] == "read"
 
-    @pytest.mark.parametrize("allow_first", [True, False])
-    def test_equal_relative_path_uses_most_restrictive_access_regardless_of_order(
-        self, allow_first: bool
-    ) -> None:
-        allow = _rule(Scope.WRITE, Action.ALLOW, ".git/config")
-        deny_write = _rule(Scope.WRITE, Action.DENY, ".git/config")
-        rules = [allow, deny_write] if allow_first else [deny_write, allow]
-
-        generated = tomllib.loads(CodexGenerator().generate_config(rules, AppConfig()))
-
-        workspace = generated["permissions"]["twsrt"]["filesystem"][":workspace_roots"]
-        assert workspace[".git/config"] == "read"
-
-    @pytest.mark.parametrize("deny_first", [True, False])
-    def test_relative_deny_read_wins_regardless_of_order(
-        self, deny_first: bool
-    ) -> None:
-        deny_read = _rule(Scope.READ, Action.DENY, ".git/config")
-        deny_write = _rule(Scope.WRITE, Action.DENY, ".git/config")
-        rules = [deny_read, deny_write] if deny_first else [deny_write, deny_read]
+    def test_relative_deny_read_wins_over_its_implied_write_deny(self) -> None:
+        rules = policy({"filesystem": {"read": {"deny": [".git/config"]}}})
 
         generated = tomllib.loads(CodexGenerator().generate_config(rules, AppConfig()))
 
@@ -94,36 +88,47 @@ class TestCodexProfileGeneration:
         assert workspace[".git/config"] == "deny"
 
     def test_equal_path_uses_most_restrictive_access(self) -> None:
-        rules = [
-            _rule(Scope.WRITE, Action.DENY, "~/notes.txt"),
-            _rule(Scope.READ, Action.DENY, "~/notes.txt"),
-        ]
+        rules = policy(
+            {
+                "filesystem": {
+                    "write": {
+                        "deny": ["~/notes.txt"],
+                    },
+                    "read": {
+                        "deny": ["~/notes.txt"],
+                    },
+                },
+            }
+        )
 
         generated = tomllib.loads(CodexGenerator().generate_config(rules, AppConfig()))
 
         assert generated["permissions"]["twsrt"]["filesystem"]["~/notes.txt"] == "deny"
 
     def test_supported_allow_write_paths_do_not_warn(self) -> None:
-        rules = [
-            _rule(Scope.WRITE, Action.ALLOW, "."),
-            _rule(Scope.WRITE, Action.ALLOW, "~/dev"),
-        ]
+        rules = policy(
+            {
+                "filesystem": {
+                    "write": {
+                        "allow": [".", "~/dev"],
+                    },
+                },
+            }
+        )
 
-        warnings = CodexGenerator().compatibility_warnings(rules, AppConfig())
+        warnings = _messages(rules, AppConfig())
 
         assert not any("allowWrite" in warning for warning in warnings)
 
-    @pytest.mark.parametrize(
-        "pattern", ["~/dev/*/cache", "~", "~/", "~/**", "/", "/**"]
-    )
+    @pytest.mark.parametrize("pattern", ["~/dev/*/cache", "~/", "~/**", "/", "/**"])
     def test_skips_unsupported_allow_write_shapes_with_warning(
         self, pattern: str
     ) -> None:
-        rules = [_rule(Scope.WRITE, Action.ALLOW, pattern)]
+        rules = policy({"filesystem": {"write": {"allow": [pattern]}}})
         generator = CodexGenerator()
 
         generated = tomllib.loads(generator.generate_config(rules, AppConfig()))
-        warnings = generator.compatibility_warnings(rules, AppConfig())
+        warnings = _messages(rules, AppConfig())
 
         assert "workspace_roots" not in generated["permissions"]["twsrt"]
         assert any(
@@ -132,24 +137,33 @@ class TestCodexProfileGeneration:
         )
 
     def test_normalizes_trailing_slash_and_glob_suffix_to_one_root(self) -> None:
-        rules = [
-            _rule(Scope.WRITE, Action.ALLOW, "~/dev/"),
-            _rule(Scope.WRITE, Action.ALLOW, "~/dev/**"),
-        ]
+        rules = policy(
+            {
+                "filesystem": {
+                    "write": {
+                        "allow": ["~/dev/", "~/dev/**"],
+                    },
+                },
+            }
+        )
 
         generated = tomllib.loads(CodexGenerator().generate_config(rules, AppConfig()))
 
         assert generated["permissions"]["twsrt"]["workspace_roots"] == {"~/dev": True}
 
     def test_deny_rule_wins_over_allow_write_workspace_root(self) -> None:
-        rules = [
-            _rule(Scope.WRITE, Action.ALLOW, "~/dev"),
-            _rule(Scope.READ, Action.DENY, "~/dev"),
-        ]
+        rules = policy(
+            {
+                "filesystem": {
+                    "write": {"allow": ["~/dev/**"]},
+                    "read": {"deny": ["~/dev"]},
+                }
+            }
+        )
         generator = CodexGenerator()
 
         generated = tomllib.loads(generator.generate_config(rules, AppConfig()))
-        warnings = generator.compatibility_warnings(rules, AppConfig())
+        warnings = _messages(rules, AppConfig())
 
         profile = generated["permissions"]["twsrt"]
         assert "workspace_roots" not in profile
@@ -159,10 +173,14 @@ class TestCodexProfileGeneration:
         )
 
     def test_maps_allowed_and_denied_network_domains(self) -> None:
-        rules = [
-            _rule(Scope.NETWORK, Action.ALLOW, "github.com"),
-            _rule(Scope.NETWORK, Action.DENY, "evil.example"),
-        ]
+        rules = policy(
+            {
+                "network": {
+                    "allow": ["github.com"],
+                    "deny": ["evil.example"],
+                },
+            }
+        )
 
         generated = tomllib.loads(CodexGenerator().generate_config(rules, AppConfig()))
         network = generated["permissions"]["twsrt"]["network"]
@@ -175,7 +193,9 @@ class TestCodexProfileGeneration:
         }
 
     def test_empty_domains_table_always_emitted(self) -> None:
-        generated = tomllib.loads(CodexGenerator().generate_config([], AppConfig()))
+        generated = tomllib.loads(
+            CodexGenerator().generate_config(policy(), AppConfig())
+        )
         network = generated["permissions"]["twsrt"]["network"]
 
         assert network["enabled"] is True
@@ -187,7 +207,7 @@ class TestCodexProfileGeneration:
         Seatbelt profile allows all outbound traffic (codex-rs 0.172.0
         sandboxing/src/seatbelt.rs: "retain the existing full-network
         behavior")."""
-        rules = [_rule(Scope.NETWORK, Action.ALLOW, "github.com")]
+        rules = policy({"network": {"allow": ["github.com"]}})
 
         generated = tomllib.loads(CodexGenerator().generate_config(rules, AppConfig()))
 
@@ -199,78 +219,68 @@ class TestCodexProfileGeneration:
         """srt intent: no allowedDomains means no network. Codex's proxy
         blocks every host when no domain is allowed; without the proxy the
         empty table would mean unrestricted egress."""
-        generated = tomllib.loads(CodexGenerator().generate_config([], AppConfig()))
+        generated = tomllib.loads(
+            CodexGenerator().generate_config(policy(), AppConfig())
+        )
 
         assert generated["features"]["network_proxy"] is True
         assert generated["permissions"]["twsrt"]["network"]["domains"] == {}
 
     def test_maps_only_exact_unix_socket_paths(self, tmp_path: Path) -> None:
         socket = tmp_path / "docker.sock"
-        config = AppConfig(
-            network_config={
-                "allowUnixSockets": [str(socket), str(tmp_path)],
-                "allowAllUnixSockets": False,
-                "allowLocalBinding": True,
-                "httpProxyPort": 3128,
+        rules = policy(
+            {
+                "network": {
+                    "unixSockets": [str(socket), str(tmp_path)],
+                    "localBinding": True,
+                }
             }
         )
 
-        generated = tomllib.loads(CodexGenerator().generate_config([], config))
+        generated = tomllib.loads(CodexGenerator().generate_config(rules, AppConfig()))
         network = generated["permissions"]["twsrt"]["network"]
 
         assert network["unix_sockets"] == {str(socket): "allow"}
         assert "allow_local_binding" not in network
         assert "proxy_url" not in network
-        warnings = CodexGenerator().compatibility_warnings([], config)
+        warnings = _messages(rules, AppConfig())
         assert any(str(tmp_path) in warning for warning in warnings)
         assert any("allowLocalBinding" in warning for warning in warnings)
-        assert any("httpProxyPort" in warning for warning in warnings)
-
-    def test_untranslated_srt_sandbox_fields_are_named(self) -> None:
-        config = AppConfig(
-            sandbox_config={"enabled": True, "ignoreViolations": {"*": ["/x"]}}
-        )
-
-        warnings = CodexGenerator().compatibility_warnings([], config)
-
-        untranslated = [w for w in warnings if "SRT sandbox fields" in w]
-        assert len(untranslated) == 1
-        assert "ignoreViolations" in untranslated[0]
-        assert "enabled" not in untranslated[0]
 
     def test_rejects_literal_root_tilde_path(self) -> None:
-        rules = [_rule(Scope.WRITE, Action.DENY, "/~/dev/private")]
-
         with pytest.raises(ValueError, match=r"/~/"):
-            CodexGenerator().generate_config(rules, AppConfig())
+            policy({"filesystem": {"write": {"deny": ["/~/dev/private"]}}})
 
     def test_warns_when_deny_write_glob_must_also_deny_read(self) -> None:
-        rules = [
-            _rule(Scope.WRITE, Action.DENY, "**/*.pem"),
-            _rule(Scope.WRITE, Action.DENY, "**/*.key"),
-        ]
+        rules = policy({"filesystem": {"write": {"deny": ["**/*.pem", "**/*.key"]}}})
 
-        warnings = CodexGenerator().compatibility_warnings(rules, AppConfig())
+        warnings = _messages(rules, AppConfig())
 
-        assert any(
-            "2 denyWrite globs" in warning and "deny read and write" in warning
-            for warning in warnings
-        )
-
-    def test_rejects_disabled_canonical_sandbox(self) -> None:
-        disabled = AppConfig(sandbox_config={"enabled": False})
-
-        with pytest.raises(ValueError, match="sandbox is disabled.*Codex"):
-            CodexGenerator().generate_config([], disabled)
+        widened = [w for w in warnings if "deny read and write" in w]
+        assert len(widened) == 2
 
 
 class TestCodexExecutionRules:
+    def test_header_points_at_the_policy_fragments(self) -> None:
+        """Schema 2 has no bash-rules.json; commands live in the fragments."""
+        rules = policy({"commands": {"deny": ["sudo"]}})
+
+        generated = CodexGenerator().generate_rules(rules, AppConfig())
+
+        header = generated.splitlines()[0]
+        assert "bash-rules.json" not in header
+        assert "policy fragments" in header
+
     def test_generates_forbidden_rules_only(self) -> None:
-        rules = [
-            _rule(Scope.EXECUTE, Action.DENY, "git reset --hard"),
-            _rule(Scope.EXECUTE, Action.ASK, "git push"),
-            _rule(Scope.EXECUTE, Action.ALLOW, "gh pr view"),
-        ]
+        rules = policy(
+            {
+                "commands": {
+                    "deny": ["git reset --hard"],
+                    "ask": ["git push"],
+                    "allow": ["gh pr view"],
+                },
+            }
+        )
 
         generated = CodexGenerator().generate_rules(rules, AppConfig())
 
@@ -286,23 +296,27 @@ class TestCodexExecutionRules:
         assert '"gh"' not in generated
 
     def test_warns_about_skipped_allow_and_ask_rules(self) -> None:
-        rules = [
-            _rule(Scope.EXECUTE, Action.ALLOW, "gh pr view"),
-            _rule(Scope.EXECUTE, Action.ASK, "git push"),
-            _rule(Scope.EXECUTE, Action.DENY, "rm"),
-        ]
+        rules = policy(
+            {
+                "commands": {
+                    "allow": ["gh pr view"],
+                    "ask": ["git push"],
+                    "deny": ["rm"],
+                },
+            }
+        )
 
-        warnings = CodexGenerator().compatibility_warnings(rules, AppConfig())
+        warnings = _messages(rules, AppConfig())
 
         assert any(
             "unsandboxed" in warning and "gh pr view" in warning for warning in warnings
         )
         assert any(
-            "prompts" in warning and "1 ask rule" in warning for warning in warnings
+            "prompts" in warning and "ask rule" in warning for warning in warnings
         )
 
     def test_always_warns_about_silent_profile_deactivation(self) -> None:
-        warnings = CodexGenerator().compatibility_warnings([], AppConfig())
+        warnings = _messages(policy(), AppConfig())
 
         assert any(
             "sandbox_mode" in warning and "config.toml" in warning
@@ -314,7 +328,7 @@ class TestCodexExecutionRules:
     ) -> None:
         """Codex 0.172.0: --disable network_proxy, -c features.network_proxy=false
         or a -p profile layer turn the proxy off, and the domain rules with it."""
-        warnings = CodexGenerator().compatibility_warnings([], AppConfig())
+        warnings = _messages(policy(), AppConfig())
 
         assert any(
             "--disable network_proxy" in warning
@@ -328,7 +342,7 @@ class TestCodexExecutionRules:
         target.write_text('[features.network_proxy]\ndomains = { "*" = "allow" }\n')
         config = AppConfig(codex_config_path=target)
 
-        warnings = CodexGenerator().compatibility_warnings([], config)
+        warnings = _messages(policy(), config)
 
         assert any(
             "[features.network_proxy]" in warning and "replace" in warning
@@ -342,12 +356,12 @@ class TestCodexExecutionRules:
         target.write_text("[features]\nnetwork_proxy = false\n")
         config = AppConfig(codex_config_path=target)
 
-        warnings = CodexGenerator().compatibility_warnings([], config)
+        warnings = _messages(policy(), config)
 
         assert not any("[features.network_proxy]" in warning for warning in warnings)
 
     def test_rejects_invalid_shell_syntax(self) -> None:
-        rules = [_rule(Scope.EXECUTE, Action.DENY, "bash 'unterminated")]
+        rules = policy({"commands": {"deny": ["bash 'unterminated"]}})
 
         with pytest.raises(ValueError, match="Invalid Bash rule"):
             CodexGenerator().generate_rules(rules, AppConfig())
@@ -360,7 +374,7 @@ class TestCodexOptionalRules:
         config = AppConfig(
             codex_config_path=tmp_path / "config.toml", codex_rules_path=None
         )
-        rules = [_rule(Scope.EXECUTE, Action.DENY, "rm")]
+        rules = policy({"commands": {"deny": ["rm"]}})
 
         preview = CodexGenerator().generate(rules, config)
 
@@ -373,7 +387,7 @@ class TestCodexOptionalRules:
             codex_config_path=tmp_path / "config.toml",
             codex_rules_path=None,
         )
-        rules = [_rule(Scope.EXECUTE, Action.DENY, "rm")]
+        rules = policy({"commands": {"deny": ["rm"]}})
 
         CodexGenerator().write(rules, config)
 
@@ -385,7 +399,7 @@ class TestCodexOptionalRules:
             codex_config_path=tmp_path / "config.toml",
             codex_rules_path=None,
         )
-        rules = [_rule(Scope.EXECUTE, Action.DENY, "rm")]
+        rules = policy({"commands": {"deny": ["rm"]}})
         generator = CodexGenerator()
         generator.write(rules, config)
 
@@ -410,7 +424,7 @@ class TestCodexMergeAndDrift:
             codex_config_path=config_path,
             codex_rules_path=rules_path,
         )
-        rules = [_rule(Scope.EXECUTE, Action.DENY, "rm")]
+        rules = policy({"commands": {"deny": ["rm"]}})
 
         preview = CodexGenerator().generate(rules, config)
         CodexGenerator().write(rules, config)
@@ -433,7 +447,7 @@ class TestCodexMergeAndDrift:
             codex_rules_path=codex_dir / "rules" / "twsrt.rules",
         )
 
-        CodexGenerator().write([], config)
+        CodexGenerator().write(policy(), config)
 
         assert default_rules.read_text() == "existing default\n"
 
@@ -446,7 +460,7 @@ class TestCodexMergeAndDrift:
         )
 
         with pytest.raises(ValueError, match="sandbox_mode"):
-            CodexGenerator().write([], config)
+            CodexGenerator().write(policy(), config)
 
     def test_diff_compares_only_owned_config_and_rules(self, tmp_path: Path) -> None:
         rules_path = tmp_path / "rules" / "twsrt.rules"
@@ -454,7 +468,7 @@ class TestCodexMergeAndDrift:
             codex_config_path=tmp_path / "config.toml",
             codex_rules_path=rules_path,
         )
-        rules = [_rule(Scope.EXECUTE, Action.DENY, "rm")]
+        rules = policy({"commands": {"deny": ["rm"]}})
         generator = CodexGenerator()
         generator.write(rules, config)
 
@@ -477,7 +491,7 @@ class TestCodexMergeAndDrift:
         target.write_text("[features]\nnetwork_proxy = false\nweb_search = true\n")
         config = AppConfig(codex_config_path=target)
 
-        CodexGenerator().write([], config)
+        CodexGenerator().write(policy(), config)
 
         features = tomllib.loads(target.read_text())["features"]
         assert features["network_proxy"] is True
@@ -494,7 +508,7 @@ class TestCodexMergeAndDrift:
         )
         config = AppConfig(codex_config_path=target)
 
-        CodexGenerator().write([], config)
+        CodexGenerator().write(policy(), config)
 
         assert tomllib.loads(target.read_text())["features"]["network_proxy"] is True
 
@@ -502,13 +516,13 @@ class TestCodexMergeAndDrift:
         target = tmp_path / "config.toml"
         config = AppConfig(codex_config_path=target)
         generator = CodexGenerator()
-        generator.write([], config)
-        assert generator.diff([], target, config).matched is True
+        generator.write(policy(), config)
+        assert generator.diff(policy(), target, config).matched is True
 
         target.write_text(
             target.read_text().replace("network_proxy = true", "network_proxy = false")
         )
-        drift = generator.diff([], target, config)
+        drift = generator.diff(policy(), target, config)
 
         assert drift.matched is False
         assert "config:features.network_proxy" in drift.missing
@@ -525,22 +539,272 @@ class TestCodexMergeAndDrift:
         generator = CodexGenerator()
 
         with pytest.raises(ValueError, match=r"config\.toml: features must be a table"):
-            generator.write([], config)
+            generator.write(policy(), config)
         with pytest.raises(ValueError, match=r"config\.toml: features must be a table"):
-            generator.diff([], target, config)
+            generator.diff(policy(), target, config)
 
     def test_diff_reports_a_missing_network_proxy_feature(self, tmp_path: Path) -> None:
         target = tmp_path / "config.toml"
         config = AppConfig(codex_config_path=target)
         generator = CodexGenerator()
-        generator.write([], config)
+        generator.write(policy(), config)
         document = tomllib.loads(target.read_text())
         assert document["features"] == {"network_proxy": True}
         target.write_text(
             target.read_text().replace("[features]\nnetwork_proxy = true\n", "")
         )
 
-        drift = generator.diff([], target, config)
+        drift = generator.diff(policy(), target, config)
 
         assert drift.missing == ["config:features.network_proxy"]
         assert drift.extra == []
+
+
+def _profile(pol, config: AppConfig | None = None) -> dict:
+    generated = CodexGenerator().generate_config(pol, config or AppConfig())
+    return tomllib.loads(generated)
+
+
+def _codes(pol, config: AppConfig | None = None) -> set[tuple[str, str, str]]:
+    findings = CodexGenerator().findings(pol, config or AppConfig())
+    return {(f.code, f.fidelity.value, f.rule) for f in findings}
+
+
+class TestCodexTranslationTable:
+    """FR-040/FR-041: the Codex column of the translation table."""
+
+    def test_read_default_deny_denies_root_on_a_minimal_base(self) -> None:
+        pol = policy({"filesystem": {"read": {"default": "deny", "allow": ["~/docs"]}}})
+        profile = _profile(pol)["permissions"]["twsrt"]
+        assert profile["extends"] == ":minimal"
+        assert profile["filesystem"][":root"] == "deny"
+        assert profile["filesystem"]["~/docs"] == "read"
+
+    def test_read_grant_is_read_access(self) -> None:
+        pol = policy(
+            {"filesystem": {"read": {"deny": ["~/s"], "allow": ["~/s/public"]}}}
+        )
+        filesystem = _profile(pol)["permissions"]["twsrt"]["filesystem"]
+        assert filesystem["~/s"] == "deny"
+        assert filesystem["~/s/public"] == "read"
+
+    def test_read_deny_glob_is_approx(self) -> None:
+        pol = policy({"filesystem": {"read": {"deny": ["~/vault/*.key"]}}})
+        assert ("path-glob-snapshot", "approx", "~/vault/*.key") in _codes(pol)
+
+    def test_write_deny_glob_also_denies_reading(self) -> None:
+        pol = policy({"filesystem": {"write": {"deny": ["**/*.pem"]}}})
+        workspace = _profile(pol)["permissions"]["twsrt"]["filesystem"][
+            ":workspace_roots"
+        ]
+        assert workspace["**/*.pem"] == "deny"
+        assert ("write-deny-glob-widened", "lossy-safe", "**/*.pem") in _codes(pol)
+
+    def test_mode_off_keeps_the_proxy_on_with_no_domain(self) -> None:
+        generated = _profile(policy({"network": {"mode": "off"}}))
+        assert generated["features"]["network_proxy"] is True
+        assert generated["permissions"]["twsrt"]["network"]["domains"] == {}
+
+    def test_apex_and_subdomains_is_exact(self) -> None:
+        pol = policy({"network": {"allow": ["**.x.com"]}})
+        domains = _profile(pol)["permissions"]["twsrt"]["network"]["domains"]
+        assert domains == {"**.x.com": "allow"}
+        assert not any(code == "host-apex-split" for code, _, _ in _codes(pol))
+
+    def test_ports_widen_allows_and_deny_every_port(self) -> None:
+        pol = policy(
+            {"network": {"allow": ["r.example:8443"], "deny": ["e.example:22"]}}
+        )
+        codes = _codes(pol)
+        assert ("host-port-widened", "lossy-unsafe", "r.example:8443") in codes
+        assert ("host-port-all-ports", "lossy-safe", "e.example:22") in codes
+
+    def test_port_rules_are_emitted_as_the_bare_domain(self) -> None:
+        """Codex domain keys name hosts; a host:port key would match nothing."""
+        pol = policy(
+            {
+                "network": {
+                    "allow": ["r.example:8443", "**.w.example:443"],
+                    "deny": ["e.example:22"],
+                }
+            }
+        )
+        domains = _profile(pol)["permissions"]["twsrt"]["network"]["domains"]
+        assert domains == {
+            "r.example": "allow",
+            "**.w.example": "allow",
+            "e.example": "deny",
+        }
+
+    def test_cidr_entries_are_dropped(self) -> None:
+        pol = policy(
+            {"network": {"allow": ["x.com", "10.0.0.0/8"], "deny": ["192.168.0.0/16"]}}
+        )
+        domains = _profile(pol)["permissions"]["twsrt"]["network"]["domains"]
+        assert domains == {"x.com": "allow"}
+        codes = _codes(pol)
+        assert ("cidr-allow-dropped", "lossy-safe", "10.0.0.0/8") in codes
+        assert ("cidr-deny-dropped", "lossy-unsafe", "192.168.0.0/16") in codes
+
+    def test_local_binding_is_skipped(self) -> None:
+        pol = policy({"network": {"localBinding": True}})
+        network = _profile(pol)["permissions"]["twsrt"]["network"]
+        assert "allow_local_binding" not in network
+        assert (
+            "local-binding-skipped",
+            "lossy-safe",
+            "network.localBinding",
+        ) in _codes(pol)
+
+    def test_command_ask_relies_on_default_prompting_and_allow_is_skipped(
+        self,
+    ) -> None:
+        pol = policy({"commands": {"ask": ["git push"], "allow": ["gh pr view"]}})
+        codes = _codes(pol)
+        assert ("command-ask-default", "approx", "git push") in codes
+        assert ("command-allow-skipped", "lossy-safe", "gh pr view") in codes
+
+    def test_unconfined_tools_and_silent_deactivation_are_unsupported(self) -> None:
+        codes = {(code, fidelity) for code, fidelity, _ in _codes(policy())}
+        assert ("posture-unconfined-tools", "unsupported") in codes
+        assert ("posture-silent-deactivation", "unsupported") in codes
+
+
+CREDENTIALS = {
+    "credentials": {
+        "envVars": {
+            "OPENAI_API_KEY": {"mode": "deny"},
+            "openai_api_key": {"mode": "deny"},
+            "NIST_API_KEY": {"mode": "deny"},
+        }
+    }
+}
+
+
+class TestCodexCredentials:
+    """FR-154–FR-157, FR-103, FR-104."""
+
+    def test_denied_variables_become_exclude_filters(self) -> None:
+        generated = _profile(policy(CREDENTIALS))
+        assert generated["shell_environment_policy"]["filters"] == {
+            "NIST_API_KEY": "exclude",
+            "OPENAI_API_KEY": "exclude",
+        }
+
+    def test_no_credentials_no_filters(self) -> None:
+        assert "shell_environment_policy" not in _profile(policy())
+
+    def test_mask_is_excluded_with_a_lossy_safe_finding(self) -> None:
+        pol = policy(
+            {
+                "network": {"allow": ["j.example"]},
+                "credentials": {
+                    "envVars": {"J": {"mode": "mask", "injectHosts": ["j.example"]}}
+                },
+            }
+        )
+        assert _profile(pol)["shell_environment_policy"]["filters"] == {"J": "exclude"}
+        assert ("credential-mask-as-deny", "lossy-safe", "J") in _codes(pol)
+
+    def test_without_deny_feature_variables_stay_visible(self) -> None:
+        config = AppConfig(credential_features={"codex": frozenset()})
+        pol = policy(CREDENTIALS)
+        assert "shell_environment_policy" not in _profile(pol, config)
+        assert ("credential-visible", "lossy-unsafe", "NIST_API_KEY") in _codes(
+            pol, config
+        )
+
+    def test_write_replaces_exclude_filters_and_keeps_the_rest(
+        self, tmp_path: Path
+    ) -> None:
+        target = tmp_path / "config.toml"
+        target.write_text(
+            "[shell_environment_policy]\n"
+            'inherit = "core"\n\n'
+            "[shell_environment_policy.filters]\n"
+            '"STALE_TOKEN" = "exclude"\n'
+            '"PATH" = "include"\n'
+        )
+        config = AppConfig(codex_config_path=target)
+        generator = CodexGenerator()
+        pol = policy(CREDENTIALS)
+
+        warnings = generator.compatibility_warnings(pol, config)
+        generator.write(pol, config)
+
+        written = tomllib.loads(target.read_text())["shell_environment_policy"]
+        assert written["inherit"] == "core"
+        assert written["filters"] == {
+            "PATH": "include",
+            "NIST_API_KEY": "exclude",
+            "OPENAI_API_KEY": "exclude",
+        }
+        assert any("STALE_TOKEN" in warning for warning in warnings)
+
+    def test_write_removes_every_exclude_filter_when_none_is_generated(
+        self, tmp_path: Path
+    ) -> None:
+        target = tmp_path / "config.toml"
+        target.write_text(
+            '[shell_environment_policy.filters]\n"STALE_TOKEN" = "exclude"\n'
+        )
+        config = AppConfig(codex_config_path=target)
+
+        CodexGenerator().write(policy(), config)
+
+        written = tomllib.loads(target.read_text())
+        assert "filters" not in written.get("shell_environment_policy", {})
+
+    def test_a_case_variant_in_the_target_is_the_same_filter(
+        self, tmp_path: Path
+    ) -> None:
+        target = tmp_path / "config.toml"
+        config = AppConfig(codex_config_path=target)
+        generator = CodexGenerator()
+        pol = policy({"credentials": {"envVars": {"NIST_API_KEY": {"mode": "deny"}}}})
+        generator.write(pol, config)
+        target.write_text(
+            target.read_text().replace('"NIST_API_KEY"', '"nist_api_key"')
+        )
+
+        assert generator.diff(pol, target, config).matched
+
+    def test_diff_reports_both_directions(self, tmp_path: Path) -> None:
+        target = tmp_path / "config.toml"
+        config = AppConfig(codex_config_path=target)
+        generator = CodexGenerator()
+        generator.write(policy(), config)
+        with target.open("a") as stream:
+            stream.write('\n[shell_environment_policy.filters]\n"OLD" = "exclude"\n')
+        pol = policy({"credentials": {"envVars": {"NEW": {"mode": "deny"}}}})
+
+        result = generator.diff(pol, target, config)
+
+        assert "filters:NEW" in result.missing
+        assert "filters:OLD" in result.extra
+
+    @pytest.mark.parametrize("legacy", ["exclude", "include_only"])
+    def test_legacy_lists_with_filters_to_write_fail(
+        self, tmp_path: Path, legacy: str
+    ) -> None:
+        target = tmp_path / "config.toml"
+        original = f'[shell_environment_policy]\n{legacy} = ["AWS_*"]\n'
+        target.write_text(original)
+        config = AppConfig(codex_config_path=target)
+
+        with pytest.raises(ValueError, match=rf"{legacy}.*filters"):
+            CodexGenerator().render_write_files(policy(CREDENTIALS), config)
+        assert target.read_text() == original
+
+    def test_legacy_lists_without_filters_to_write_are_left_alone(
+        self, tmp_path: Path
+    ) -> None:
+        target = tmp_path / "config.toml"
+        target.write_text('[shell_environment_policy]\nexclude = ["AWS_*"]\n')
+        config = AppConfig(codex_config_path=target)
+
+        files = CodexGenerator().render_write_files(policy(), config)
+
+        assert tomllib.loads(files[target])["shell_environment_policy"] == {
+            "exclude": ["AWS_*"]
+        }

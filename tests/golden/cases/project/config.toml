@@ -1,0 +1,28 @@
+# Migrated from config.toml by twsrt migrate.
+# Review it, then run twsrt with -c pointing here.
+schema_version = 2
+policy_output = "out/policy.json"
+default_profile = "default"
+
+[fragments.read-default]
+path = "policy/read-default.jsonc"
+
+[fragments.srt-base]
+path = "policy/srt-base.jsonc"
+
+[fragments.srt-cloud]
+path = "policy/srt-cloud.jsonc"
+
+[fragments.bash-base]
+path = "policy/bash-base.jsonc"
+
+[profiles.slim]
+fragments = ["read-default", "srt-base", "bash-base"]
+
+[profiles.default]
+extends = ["slim"]
+fragments = ["srt-cloud"]
+
+[targets]
+srt_settings = "out/srt-settings.json"
+claude_settings = "targets/claude/settings.json"

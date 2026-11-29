@@ -1,0 +1,110 @@
+{
+  "commands": {
+    "allow": [
+      "ls"
+    ],
+    "ask": [
+      "git commit",
+      "git push"
+    ],
+    "deny": [
+      "git push --force",
+      "rm -rf",
+      "sudo"
+    ]
+  },
+  "extensions": {
+    "claude": {
+      "sandbox": {
+        "enableWeakerNetworkIsolation": true,
+        "ignoreViolations": {
+          "*": [
+            "/usr/bin"
+          ],
+          "git push": [
+            "/usr/bin/nc"
+          ]
+        },
+        "network": {
+          "allowMachLookup": [
+            "com.example.helper"
+          ],
+          "httpProxyPort": 3128
+        }
+      }
+    },
+    "srt": {
+      "allowPty": true,
+      "enableWeakerNetworkIsolation": true,
+      "filesystem": {
+        "allowRead": [
+          "~/secrets/public"
+        ]
+      },
+      "ignoreViolations": {
+        "*": [
+          "/usr/bin"
+        ],
+        "git push": [
+          "/usr/bin/nc"
+        ]
+      },
+      "network": {
+        "allowMachLookup": [
+          "com.example.helper"
+        ],
+        "httpProxyPort": 3128
+      }
+    }
+  },
+  "filesystem": {
+    "read": {
+      "default": "allow",
+      "deny": [
+        "~/cloud/credentials",
+        "~/secrets",
+        "~/vault/*.key"
+      ]
+    },
+    "write": {
+      "allow": [
+        ".",
+        "build",
+        "~/dev",
+        "~/scratch"
+      ],
+      "deny": [
+        "**/generated-lock",
+        "<ROOT>/config.toml",
+        "<ROOT>/out/policy.json",
+        "<ROOT>/out/srt-settings.json",
+        "<ROOT>/policy/bash-base.jsonc",
+        "<ROOT>/policy/read-default.jsonc",
+        "<ROOT>/policy/srt-base.jsonc",
+        "<ROOT>/policy/srt-work.jsonc",
+        "config/hooks",
+        "~/cloud/credentials",
+        "~/notes.txt",
+        "~/secrets",
+        "~/vault/*.key"
+      ]
+    }
+  },
+  "network": {
+    "allow": [
+      "*.github.com",
+      "github.com",
+      "pypi.org",
+      "registry.example.com:8443"
+    ],
+    "deny": [
+      "*.tracker.example",
+      "evil.example"
+    ],
+    "localBinding": true,
+    "mode": "allowlist",
+    "unixSockets": [
+      "~/run/agent.sock"
+    ]
+  }
+}

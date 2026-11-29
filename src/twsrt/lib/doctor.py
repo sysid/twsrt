@@ -14,86 +14,35 @@ import os
 import json
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from twsrt.lib.agent import GENERATORS
+from twsrt.lib.compile import MissingReadDefault, compile_policy
+from twsrt.lib.config import resolve_profile
+from twsrt.lib.fidelity import Fidelity
+from twsrt.lib.fidelity import Finding as Translation
 from twsrt.lib.jsonc import load as load_jsonc, split_comments
-from twsrt.lib.models import AppConfig, ResolvedProfile
-from twsrt.lib.profiles import resolve_profile
-from twsrt.lib.sources import compile_sources
+from twsrt.lib.models import AppConfig, SourceFragment
+from twsrt.lib.schema import validate_fragment
 
 SEVERITIES = ("error", "warning", "info")
 
-# Lists whose entries are compared for duplicates and subsumption.
-_PATH_LISTS = ("allowWrite", "denyWrite", "denyRead", "allowRead")
-_DOMAIN_LISTS = ("allowedDomains", "deniedDomains")
-_BASH_LISTS = ("allow", "ask", "deny")
-_ALLOW_PATH_LISTS = ("allowWrite", "allowRead")
-
-# Keys srt's config schema accepts; srt strips anything else without a word.
-# ponytail: hand-copied from SandboxRuntimeConfigSchema in sandbox-runtime
-# 0.0.83 (dist/sandbox/sandbox-config.js); a newer srt key is reported until
-# added here. Refresh: `make srt-schema-check` (REFERENCE: After an srt upgrade).
-# Upgrade path: read the schema from the installed srt.
-_SRT_SCHEMA_KEYS = {
-    "": {
-        "network",
-        "filesystem",
-        "credentials",
-        "ignoreViolations",
-        "enableWeakerNestedSandbox",
-        "allowNestedUserNamespaces",
-        "enableWeakerNetworkIsolation",
-        "allowAppleEvents",
-        "ripgrep",
-        "mandatoryDenySearchDepth",
-        "allowPty",
-        "seccomp",
-        "bwrapPath",
-        "socatPath",
-        "javaAgentJarPath",
-        "windows",
-        "git",
-        # Listed in _TWSRT_ONLY_SRT_KEYS below.
-        "enabled",
-    },
-    "network": {
-        "allowedDomains",
-        "deniedDomains",
-        "deniedDomainReasons",
-        "strictAllowlist",
-        "deniedResolvedAddresses",
-        "allowUnixSockets",
-        "allowAllUnixSockets",
-        "allowLocalBinding",
-        "allowMachLookup",
-        "httpProxyPort",
-        "socksProxyPort",
-        "mitmProxy",
-        "filterRequest",
-        "allowPlaintextHeaderSet",
-        "stripResponseHeaders",
-        "refuseOpaqueTunnels",
-        "requireHostMatch",
-        "ambiguousRequestTarget",
-        "tlsTerminate",
-        "parentProxy",
-    },
-    "filesystem": {
-        "disabled",
-        "denyRead",
-        "allowRead",
-        "allowWrite",
-        "denyWrite",
-        "allowGitConfig",
-    },
+# Lists compared for duplicates and subsumption, by what their entries are.
+_LISTS = {
+    "filesystem.read.deny": "path",
+    "filesystem.read.allow": "path",
+    "filesystem.write.deny": "path",
+    "filesystem.write.allow": "path",
+    "network.allow": "domain",
+    "network.deny": "domain",
+    "commands.deny": "command",
+    "commands.ask": "command",
+    "commands.allow": "command",
 }
-# (section, key) pairs in _SRT_SCHEMA_KEYS that srt's schema lacks on purpose:
-# "enabled" is twsrt's own key for Claude's sandbox.enabled. The drift check
-# (scripts/srt-schema-check.py) skips them.
-_TWSRT_ONLY_SRT_KEYS = {("", "enabled")}
+_PATH_LISTS = tuple(name for name, kind in _LISTS.items() if kind == "path")
+_ALLOW_PATH_LISTS = ("filesystem.read.allow", "filesystem.write.allow")
 
 # `// doctor-ignore` or `// doctor-ignore: free-text reason` after an entry.
 _IGNORE_DIRECTIVE = re.compile(r"//\s*doctor-ignore\b")
@@ -131,13 +80,12 @@ def diagnose(
     findings: list[Finding] = []
     loaded, broken, ignores = _load_fragments(config, base_dir, findings)
     resolved = _resolve_profiles(config, findings)
-    _compile_profiles(config, resolved, broken, findings)
+    _compile_profiles(config, resolved, loaded, broken, findings)
     _check_profile_structure(config, findings)
     _check_unused_fragments(config, base_dir, findings)
-    for profile in resolved.values():
-        _check_profile_lists(profile, loaded, ignores, base_dir, findings)
+    for fragments in resolved.values():
+        _check_profile_lists(fragments, loaded, ignores, base_dir, findings)
     _check_patterns(config, loaded, ignores, base_dir, findings)
-    _check_unknown_srt_keys(config, loaded, base_dir, findings)
     _check_symlinked_denies(config, loaded, ignores, base_dir, findings)
     _check_broad_allow_write(config, loaded, ignores, base_dir, findings)
     _check_claude_files(claude_files, findings)
@@ -152,25 +100,26 @@ def diagnose(
 def _load_fragments(
     config: AppConfig, base_dir: Path, findings: list[Finding]
 ) -> tuple[dict[Path, dict[str, Any]], set[Path], Ignores]:
-    """Parse every registered fragment once, used or not."""
+    """Parse and validate every registered fragment once, used or not."""
     loaded: dict[Path, dict[str, Any]] = {}
     broken: set[Path] = set()
     ignores: Ignores = {}
-    for source in config.sources.values():
-        for fragment in source.fragments.values():
-            try:
-                loaded[fragment.path] = load_jsonc(fragment.path)
-                ignores[fragment.path] = _ignore_directives(fragment.path)
-            except (OSError, ValueError) as exc:
-                broken.add(fragment.path)
-                findings.append(
-                    Finding(
-                        "error",
-                        "fragment-load",
-                        _show(fragment.path, base_dir),
-                        str(exc),
-                    )
-                )
+    for fragment in config.fragments.values():
+        where = _show(fragment.path, base_dir)
+        try:
+            document = load_jsonc(fragment.path)
+            ignores[fragment.path] = _ignore_directives(fragment.path)
+        except (OSError, ValueError) as exc:
+            broken.add(fragment.path)
+            findings.append(Finding("error", "fragment-load", where, str(exc)))
+            continue
+        loaded[fragment.path] = document
+        try:
+            # FR-018: schema and extension validation replace unknown-srt-key.
+            validate_fragment(document, where)
+        except ValueError as exc:
+            broken.add(fragment.path)
+            findings.append(Finding("error", "fragment-invalid", where, str(exc)))
     return loaded, broken, ignores
 
 
@@ -195,11 +144,11 @@ def _ignored(ignores: Ignores, origins: Sequence[Path], entry: str) -> bool:
 
 def _resolve_profiles(
     config: AppConfig, findings: list[Finding]
-) -> dict[str, ResolvedProfile]:
-    resolved: dict[str, ResolvedProfile] = {}
+) -> dict[str, list[SourceFragment]]:
+    resolved: dict[str, list[SourceFragment]] = {}
     for name in sorted(config.profiles):
         try:
-            resolved[name] = resolve_profile(config, name)
+            resolved[name] = resolve_profile(config, name)[1]
         except ValueError as exc:
             # A mixin meant only for `extends` is legitimate, but -p NAME fails.
             findings.append(
@@ -213,47 +162,92 @@ def _resolve_profiles(
     return resolved
 
 
+# Translation findings (FR-017) as doctor severities: refusals are errors,
+# because generate fails on them; the rest is what generate reports anyway.
+_TRANSLATION_SEVERITY = {
+    Fidelity.APPROX: "info",
+    Fidelity.LOSSY_SAFE: "info",
+    Fidelity.UNSUPPORTED: "info",
+}
+
+
 def _compile_profiles(
     config: AppConfig,
-    resolved: dict[str, ResolvedProfile],
+    resolved: dict[str, list[SourceFragment]],
+    loaded: dict[Path, dict[str, Any]],
     broken: set[Path],
     findings: list[Finding],
 ) -> None:
-    for name, profile in resolved.items():
-        if any(
-            fragment.path in broken
-            for fragments in profile.fragments.values()
-            for fragment in fragments
-        ):
-            continue  # already reported as fragment-load
+    """Compile every profile and translate it for every configured target.
+
+    Also reports accept entries no finding of any profile uses (FR-014).
+    """
+    translations: list[Translation] = []
+    for name, fragments in resolved.items():
+        if any(fragment.path in broken for fragment in fragments):
+            continue  # already reported as fragment-load or fragment-invalid
+        pairs = [(fragment, loaded[fragment.path]) for fragment in fragments]
         try:
-            compiled = compile_sources(config, profile)
+            policy = compile_policy(name, pairs, config.policy_files).policy
+        except MissingReadDefault as exc:
+            # A mixin meant only for `extends` is legitimate, but -p NAME fails.
+            findings.append(
+                Finding(
+                    "warning",
+                    "profile-incomplete",
+                    f"profile {name!r}",
+                    f"cannot be used on its own: {exc}",
+                )
+            )
+            continue
         except (OSError, ValueError) as exc:
             findings.append(
                 Finding("error", "profile-compile", f"profile {name!r}", str(exc))
             )
             continue
-        srt = compiled.srt_result
-        agent_config = replace(
-            config,
-            network_config=srt.network_config,
-            filesystem_config=srt.filesystem_config,
-            sandbox_config=srt.sandbox_config,
-        )
-        for agent, generator in GENERATORS.items():
-            if config.agent_target(agent) is None:
+        for target, generator in GENERATORS.items():
+            if config.agent_target(target) is None:
                 continue
             try:
-                generator.generate(compiled.rules, agent_config)
+                found = generator.findings(policy, config)
             except (OSError, ValueError) as exc:
                 findings.append(
                     Finding(
                         "error",
                         "profile-generate",
                         f"profile {name!r}",
-                        f"{agent}: {exc}",
+                        f"{target}: {exc}",
                     )
                 )
+                continue
+            translations += found
+            findings += [_translation(name, f, config) for f in found]
+    for target, entry in config.accept.unused(translations):
+        findings.append(
+            Finding(
+                "warning",
+                "stale-accept",
+                "config.toml",
+                f"[fidelity.accept] {target}: {entry!r} matches no finding in any "
+                "profile; remove it",
+            )
+        )
+
+
+def _translation(profile: str, finding: Translation, config: AppConfig) -> Finding:
+    if finding.fidelity is Fidelity.LOSSY_UNSAFE:
+        accepted = config.accept.matches(finding)
+        severity = "info" if accepted else "error"
+        label = "lossy-unsafe (accepted)" if accepted else "lossy-unsafe"
+    else:
+        severity = _TRANSLATION_SEVERITY[finding.fidelity]
+        label = finding.fidelity.value
+    return Finding(
+        severity,
+        finding.code,
+        f"profile {profile!r}: {finding.target}",
+        f"{label} {finding.rule}: {finding.message}",
+    )
 
 
 # --- B. redundancy --------------------------------------------------------
@@ -278,19 +272,17 @@ def _check_profile_structure(config: AppConfig, findings: list[Finding]) -> None
                     )
                 )
         inherited = _inherited_selections(config, name)
-        for kind, selected in profile.selections.items():
-            for fragment in selected:
-                owner = inherited.get((kind, fragment))
-                if owner is not None:
-                    findings.append(
-                        Finding(
-                            "warning",
-                            "inherited-fragment",
-                            f"profile {name!r}",
-                            f"{kind} fragment {fragment!r} is already inherited "
-                            f"from {owner!r}",
-                        )
+        for fragment in profile.fragments:
+            owner = inherited.get(fragment)
+            if owner is not None:
+                findings.append(
+                    Finding(
+                        "warning",
+                        "inherited-fragment",
+                        f"profile {name!r}",
+                        f"fragment {fragment!r} is already inherited from {owner!r}",
                     )
+                )
 
 
 def _ancestors(config: AppConfig, name: str) -> set[str]:
@@ -300,13 +292,12 @@ def _ancestors(config: AppConfig, name: str) -> set[str]:
     return found
 
 
-def _inherited_selections(config: AppConfig, name: str) -> dict[tuple[str, str], str]:
-    """(kind, fragment) -> the ancestor profile that selects it."""
-    owners: dict[tuple[str, str], str] = {}
+def _inherited_selections(config: AppConfig, name: str) -> dict[str, str]:
+    """fragment -> the ancestor profile that selects it."""
+    owners: dict[str, str] = {}
     for ancestor in sorted(_ancestors(config, name)):
-        for kind, selected in config.profiles[ancestor].selections.items():
-            for fragment in selected:
-                owners.setdefault((kind, fragment), ancestor)
+        for fragment in config.profiles[ancestor].fragments:
+            owners.setdefault(fragment, ancestor)
     return owners
 
 
@@ -314,119 +305,108 @@ def _check_unused_fragments(
     config: AppConfig, base_dir: Path, findings: list[Finding]
 ) -> None:
     used = {
-        (kind, fragment)
+        fragment
         for profile in config.profiles.values()
-        for kind, selected in profile.selections.items()
-        for fragment in selected
+        for fragment in profile.fragments
     }
-    for kind, source in config.sources.items():
-        for fragment, registered in source.fragments.items():
-            if (kind, fragment) not in used:
-                findings.append(
-                    Finding(
-                        "warning",
-                        "unused-fragment",
-                        _show(registered.path, base_dir),
-                        f"{kind} fragment {fragment!r} is selected by no profile",
-                    )
+    for name, registered in config.fragments.items():
+        if name not in used:
+            findings.append(
+                Finding(
+                    "warning",
+                    "unused-fragment",
+                    _show(registered.path, base_dir),
+                    f"fragment {name!r} is selected by no profile",
                 )
+            )
 
 
 def _check_profile_lists(
-    profile: ResolvedProfile,
+    fragments: list[SourceFragment],
     loaded: dict[Path, dict[str, Any]],
     ignores: Ignores,
     base_dir: Path,
     findings: list[Finding],
 ) -> None:
     """Duplicates and subsumption within the union a profile compiles to."""
-    for kind, fragments in profile.fragments.items():
-        lists = _profile_lists(kind, fragments, loaded)
-        for list_name, values in lists.items():
-            key = list_name.rsplit(".", 1)[-1]
-            # Grouped per contributing fragment: one finding per file and list.
-            covered: dict[Path, list[str]] = {}
-            # (redundant copy, earlier copies) -> duplicated entries.
-            duplicated: dict[tuple[Path, tuple[Path, ...]], list[str]] = {}
-            for value, origins in values.items():
-                if _ignored(ignores, origins, value):
-                    continue
-                if len(origins) > 1:
-                    key_pair = (origins[-1], tuple(origins[:-1]))
-                    duplicated.setdefault(key_pair, []).append(repr(value))
-                for other, other_origins in values.items():
-                    if _covers(key, other, value):
-                        where = (
-                            ""
-                            if other_origins[0] == origins[0]
-                            else f" ({_show(other_origins[0], base_dir)})"
-                        )
-                        covered.setdefault(origins[0], []).append(
-                            f"{value!r} by {other!r}{where}"
-                        )
-                        break
-            for (origin, earlier), items in duplicated.items():
-                shown = ", ".join(_show(path, base_dir) for path in earlier)
-                findings.append(
-                    Finding(
-                        "warning",
-                        "duplicate-rule",
-                        _show(origin, base_dir),
-                        f"{list_name}: {_count(items, 'entry', 'entries')} "
-                        f"also in {shown}",
-                        tuple(items),
+    lists = _profile_lists(fragments, loaded)
+    for list_name, values in lists.items():
+        key = list_name
+        # Grouped per contributing fragment: one finding per file and list.
+        covered: dict[Path, list[str]] = {}
+        # (redundant copy, earlier copies) -> duplicated entries.
+        duplicated: dict[tuple[Path, tuple[Path, ...]], list[str]] = {}
+        for value, origins in values.items():
+            if _ignored(ignores, origins, value):
+                continue
+            if len(origins) > 1:
+                key_pair = (origins[-1], tuple(origins[:-1]))
+                duplicated.setdefault(key_pair, []).append(repr(value))
+            for other, other_origins in values.items():
+                if _covers(key, other, value):
+                    where = (
+                        ""
+                        if other_origins[0] == origins[0]
+                        else f" ({_show(other_origins[0], base_dir)})"
                     )
-                )
-            for origin, items in covered.items():
-                findings.append(
-                    Finding(
-                        "warning",
-                        "subsumed-rule",
-                        _show(origin, base_dir),
-                        f"{list_name}: {_count(items, 'entry', 'entries')} "
-                        "already covered",
-                        tuple(items),
+                    covered.setdefault(origins[0], []).append(
+                        f"{value!r} by {other!r}{where}"
                     )
+                    break
+        for (origin, earlier), items in duplicated.items():
+            shown = ", ".join(_show(path, base_dir) for path in earlier)
+            findings.append(
+                Finding(
+                    "warning",
+                    "duplicate-rule",
+                    _show(origin, base_dir),
+                    f"{list_name}: {_count(items, 'entry', 'entries')} also in {shown}",
+                    tuple(items),
                 )
-            if key in _DOMAIN_LISTS:
-                _check_wildcard_apex(
-                    key, list_name, values, ignores, base_dir, findings
+            )
+        for origin, items in covered.items():
+            findings.append(
+                Finding(
+                    "warning",
+                    "subsumed-rule",
+                    _show(origin, base_dir),
+                    f"{list_name}: {_count(items, 'entry', 'entries')} already covered",
+                    tuple(items),
                 )
+            )
+        if key in _WILDCARD_APEX:
+            _check_wildcard_apex(key, list_name, values, ignores, base_dir, findings)
 
 
 def _profile_lists(
-    kind: str, fragments: list, loaded: dict[Path, dict[str, Any]]
+    fragments: list[SourceFragment], loaded: dict[Path, dict[str, Any]]
 ) -> dict[str, dict[str, list[Path]]]:
     """list name -> value -> fragments contributing it, in profile order."""
-    if kind == "srt":
-        locations = [("filesystem", key) for key in _PATH_LISTS] + [
-            ("network", key) for key in _DOMAIN_LISTS
-        ]
-    else:
-        locations = [("", key) for key in _BASH_LISTS]
     lists: dict[str, dict[str, list[Path]]] = {}
     for fragment in fragments:
         document = loaded.get(fragment.path, {})
-        for section, key in locations:
-            container = document.get(section, {}) if section else document
-            entries = container.get(key, []) if isinstance(container, dict) else []
-            if not isinstance(entries, list):
-                continue
-            list_name = f"{section}.{key}" if section else key
-            for entry in entries:
-                if isinstance(entry, str):
-                    origins = lists.setdefault(list_name, {}).setdefault(entry, [])
-                    if fragment.path not in origins:
-                        origins.append(fragment.path)
+        for list_name in _LISTS:
+            for entry in _entries(document, list_name):
+                origins = lists.setdefault(list_name, {}).setdefault(entry, [])
+                if fragment.path not in origins:
+                    origins.append(fragment.path)
     return lists
+
+
+def _entries(document: dict[str, Any], list_name: str) -> list[str]:
+    """The string entries of a dotted list in a fragment; [] when absent."""
+    node: Any = document
+    for key in list_name.split("."):
+        node = node.get(key, {}) if isinstance(node, dict) else {}
+    return [e for e in node if isinstance(e, str)] if isinstance(node, list) else []
 
 
 def _covers(key: str, parent: str, child: str) -> bool:
     if parent == child:
         return False
-    if key in _PATH_LISTS:
+    if _LISTS[key] == "path":
         return _path_covers(parent, child)
-    if key in _DOMAIN_LISTS:
+    if _LISTS[key] == "domain":
         return _domain_covers(parent, child)
     # Claude emits Bash(cmd) and Bash(cmd *): a rule covers longer commands.
     return child.startswith(parent + " ")
@@ -460,25 +440,26 @@ def _domain_covers(parent: str, child: str) -> bool:
         # subdomain; the concrete host is its only end-to-end probe (a real
         # connection, judged against a control run).
         return False
-    if parent == "*":
-        return True
+    if parent.startswith("**."):
+        # **.x covers *.x and every *.sub.x.
+        return child == f"*.{parent[3:]}" or child.endswith(parent[2:])
     # *.x.com matches subdomains at any depth, never the apex x.com.
     return parent.startswith("*.") and child.endswith(parent[1:])
 
 
 # list key -> (severity, code, description after "<n> wildcards ").
 _WILDCARD_APEX = {
-    "allowedDomains": (
+    "network.allow": (
         "info",
         "wildcard-apex",
-        "not matching the bare apex domain (add it where needed)",
+        "not matching the bare apex domain (add it, or write **.x)",
     ),
     # A deny leaves the apex open: Claude's WebFetch deny skips it, and srt
-    # blocks it only while no allowedDomains entry (e.g. "*") admits it.
-    "deniedDomains": (
+    # blocks it only while no allowed entry admits it. **.x covers the apex.
+    "network.deny": (
         "warning",
         "wildcard-deny-apex",
-        "leaving the bare apex domain not denied; list it too",
+        "leaving the bare apex domain not denied; list it too or write **.x",
     ),
 }
 
@@ -545,23 +526,15 @@ def _check_patterns(
     findings: list[Finding],
 ) -> None:
     """One finding per fragment, list and trap, naming every affected entry."""
-    for fragment in config.sources["srt"].fragments.values():
-        filesystem = loaded.get(fragment.path, {}).get("filesystem", {})
-        if not isinstance(filesystem, dict):
-            continue
+    for fragment in config.fragments.values():
+        document = loaded.get(fragment.path, {})
         where = _show(fragment.path, base_dir)
         for key in _PATH_LISTS:
-            entries = filesystem.get(key, [])
-            if not isinstance(entries, list):
-                continue
             hits: dict[str, list[str]] = {}
-            for entry in entries:
-                if isinstance(entry, str):
-                    code = _path_trap(key, entry)
-                    if code is not None and not _ignored(
-                        ignores, [fragment.path], entry
-                    ):
-                        hits.setdefault(code, []).append(repr(entry))
+            for entry in _entries(document, key):
+                code = _path_trap(key, entry)
+                if code is not None and not _ignored(ignores, [fragment.path], entry):
+                    hits.setdefault(code, []).append(repr(entry))
             for code, (severity, description) in _PATTERN_TRAPS.items():
                 if code in hits:
                     findings.append(
@@ -569,7 +542,7 @@ def _check_patterns(
                             severity,
                             code,
                             where,
-                            f"filesystem.{key}: "
+                            f"{key}: "
                             f"{_count(hits[code], 'entry', 'entries')} {description}",
                             tuple(hits[code]),
                         )
@@ -582,48 +555,11 @@ def _path_trap(key: str, entry: str) -> str | None:
         return "cwd-anchored-glob"
     if "*" in stem and key in _ALLOW_PATH_LISTS:
         return "narrow-allow-glob"
-    if "*" in stem and key == "denyWrite":
+    if "*" in stem and key == "filesystem.write.deny":
         return "linux-drops-write-glob"
     if entry.endswith("/**"):
         return "noop-glob-suffix"
     return None
-
-
-def _check_unknown_srt_keys(
-    config: AppConfig,
-    loaded: dict[Path, dict[str, Any]],
-    base_dir: Path,
-    findings: list[Finding],
-) -> None:
-    """A key outside srt's schema is stripped by srt and dropped by twsrt.
-
-    Typical cause: a Claude-only setting such as excludedCommands placed in a
-    fragment, where it silently does nothing.
-    """
-    for fragment in config.sources["srt"].fragments.values():
-        document = loaded.get(fragment.path, {})
-        unknown: list[str] = []
-        for section, known in _SRT_SCHEMA_KEYS.items():
-            container = document.get(section, {}) if section else document
-            if not isinstance(container, dict):
-                continue
-            unknown += [
-                repr(f"{section}.{key}" if section else key)
-                for key in container
-                if key not in known
-            ]
-        if unknown:
-            findings.append(
-                Finding(
-                    "warning",
-                    "unknown-srt-key",
-                    _show(fragment.path, base_dir),
-                    f"{_count(unknown, 'key', 'keys')} srt ignores and twsrt maps "
-                    "to no agent; Claude-only settings belong in Claude's own "
-                    "settings.json",
-                    tuple(unknown),
-                )
-            )
 
 
 def _count(items: list[str], singular: str, plural: str) -> str:
@@ -633,16 +569,15 @@ def _count(items: list[str], singular: str, plural: str) -> str:
 # --- D. checks added with ADR 0002 ----------------------------------------
 
 
-def _srt_entries(
+def _fragment_entries(
     config: AppConfig, loaded: dict[Path, dict[str, Any]], key: str
 ) -> list[tuple[Path, str]]:
-    """(fragment path, entry) for one filesystem list across all srt fragments."""
+    """(fragment path, entry) for one list across all fragments."""
     found: list[tuple[Path, str]] = []
-    for fragment in config.sources["srt"].fragments.values():
-        filesystem = loaded.get(fragment.path, {}).get("filesystem", {})
-        entries = filesystem.get(key, []) if isinstance(filesystem, dict) else []
-        if isinstance(entries, list):
-            found += [(fragment.path, e) for e in entries if isinstance(e, str)]
+    for fragment in config.fragments.values():
+        found += [
+            (fragment.path, e) for e in _entries(loaded.get(fragment.path, {}), key)
+        ]
     return found
 
 
@@ -667,8 +602,8 @@ def _check_symlinked_denies(
     srt keeps the unresolved spelling while Seatbelt matches the real vnode
     path (bkmr 3686); Claude folds the same paths into the same library.
     """
-    for key in ("denyRead", "denyWrite"):
-        entries = _srt_entries(config, loaded, key)
+    for key in ("filesystem.read.deny", "filesystem.write.deny"):
+        entries = _fragment_entries(config, loaded, key)
         listed = {path for _, e in entries if (path := _concrete_path(e))}
         hits: dict[Path, list[str]] = {}
         for origin, entry in entries:
@@ -687,7 +622,7 @@ def _check_symlinked_denies(
                     "warning",
                     "symlinked-deny-path",
                     _show(origin, base_dir),
-                    f"filesystem.{key}: {_count(items, 'entry', 'entries')} "
+                    f"{key}: {_count(items, 'entry', 'entries')} "
                     "through a symlink; the sandbox matches the real path, so "
                     "list it too",
                     tuple(items),
@@ -707,11 +642,11 @@ def _check_broad_allow_write(
     base_dir: Path,
     findings: list[Finding],
 ) -> None:
-    """allowWrite on or above a broad root: with Claude Code (ADR 0002) every
-    allowWrite path also auto-approves Claude's edit tools."""
+    """A write grant on or above a broad root: with Claude Code (ADR 0002) every
+    write grant also auto-approves Claude's edit tools."""
     roots = _broad_roots()
     hits: dict[Path, list[str]] = {}
-    for origin, entry in _srt_entries(config, loaded, "allowWrite"):
+    for origin, entry in _fragment_entries(config, loaded, "filesystem.write.allow"):
         path = _concrete_path(entry)
         if path is None or _ignored(ignores, [origin], entry):
             continue
@@ -725,7 +660,7 @@ def _check_broad_allow_write(
                 "warning",
                 "broad-allow-write",
                 _show(origin, base_dir),
-                f"filesystem.allowWrite: {_count(items, 'entry', 'entries')} "
+                f"filesystem.write.allow: {_count(items, 'entry', 'entries')} "
                 "covering home, / or a config root; in Claude Code they also "
                 "auto-approve edits (ADR 0002)",
                 tuple(items),

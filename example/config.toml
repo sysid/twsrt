@@ -1,0 +1,16 @@
+# Example twsrt configuration (schema 2). Copy it next to your config.toml
+# or point twsrt at it: twsrt -c example/config.toml show
+schema_version = 2
+default_profile = "default"
+
+[fragments.base]
+path = "policy/base.jsonc"
+[fragments.commands]
+path = "policy/commands.jsonc"
+
+[profiles.default]
+fragments = ["base", "commands"]
+
+[targets]
+# srt_settings = "~/.srt-settings.json"
+# claude_settings = "~/.claude/settings.json"

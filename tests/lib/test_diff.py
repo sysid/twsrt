@@ -5,18 +5,24 @@ from pathlib import Path
 
 from twsrt.lib.claude import ClaudeGenerator
 from twsrt.lib.copilot import CopilotGenerator
-from twsrt.lib.models import Action, AppConfig, Scope, SecurityRule, Source
+from tests.lib.policies import policy
+from twsrt.lib.models import AppConfig
 
 
 class TestClaudeDrift:
     def test_missing_rule_detected(self, tmp_path: Path) -> None:
         """Existing settings.json missing a denyRead-derived deny rule."""
         gen = ClaudeGenerator()
-        rules = [
-            SecurityRule(Scope.READ, Action.DENY, "**/.aws", Source.SRT_FILESYSTEM),
-            SecurityRule(Scope.READ, Action.DENY, "**/.kube", Source.SRT_FILESYSTEM),
-        ]
-        # Existing only has .aws rules, missing .kube
+        pol = policy(
+            {
+                "filesystem": {
+                    "read": {
+                        "deny": ["**/.aws", "**/.kube"],
+                    },
+                },
+            }
+        )
+        # Existing only has .aws entries, missing .kube
         existing = {
             "permissions": {
                 "deny": [
@@ -33,7 +39,7 @@ class TestClaudeDrift:
         target = tmp_path / "settings.json"
         target.write_text(json.dumps(existing))
 
-        result = gen.diff(rules, target, AppConfig())
+        result = gen.diff(pol, target, AppConfig())
         assert result.matched is False
         assert len(result.missing) > 0
         # .kube entries should be in missing
@@ -43,14 +49,18 @@ class TestClaudeDrift:
         """Existing settings.json matches generated → matched=True."""
         gen = ClaudeGenerator()
         config = AppConfig()
-        rules = [
-            SecurityRule(Scope.EXECUTE, Action.DENY, "rm", Source.BASH_RULES),
-        ]
-        generated = json.loads(gen.generate(rules, config))
+        pol = policy(
+            {
+                "commands": {
+                    "deny": ["rm"],
+                },
+            }
+        )
+        generated = json.loads(gen.generate(pol, config))
         target = tmp_path / "settings.json"
         target.write_text(json.dumps(generated))
 
-        result = gen.diff(rules, target, AppConfig())
+        result = gen.diff(pol, target, AppConfig())
         assert result.matched is True
         assert result.missing == []
         assert result.extra == []
@@ -60,12 +70,13 @@ class TestClaudeDrift:
     ) -> None:
         """Missing WebFetch(domain:...) deny entry for denied domain."""
         gen = ClaudeGenerator()
-        rules = [
-            SecurityRule(Scope.NETWORK, Action.DENY, "evil.com", Source.SRT_NETWORK),
-            SecurityRule(
-                Scope.NETWORK, Action.DENY, "*.tracker.net", Source.SRT_NETWORK
-            ),
-        ]
+        pol = policy(
+            {
+                "network": {
+                    "deny": ["evil.com", "*.tracker.net"],
+                },
+            }
+        )
         # Existing only has one of two
         existing = {
             "permissions": {
@@ -78,16 +89,20 @@ class TestClaudeDrift:
         target = tmp_path / "settings.json"
         target.write_text(json.dumps(existing))
 
-        result = gen.diff(rules, target, AppConfig())
+        result = gen.diff(pol, target, AppConfig())
         assert result.matched is False
         assert "WebFetch(domain:*.tracker.net)" in result.missing
 
     def test_diff_detects_extra_denied_domain_deny_entry(self, tmp_path: Path) -> None:
         """Extra WebFetch(domain:...) deny entry not in SRT."""
         gen = ClaudeGenerator()
-        rules = [
-            SecurityRule(Scope.NETWORK, Action.DENY, "evil.com", Source.SRT_NETWORK),
-        ]
+        pol = policy(
+            {
+                "network": {
+                    "deny": ["evil.com"],
+                },
+            }
+        )
         existing = {
             "permissions": {
                 "deny": ["WebFetch(domain:evil.com)", "WebFetch(domain:stale.com)"],
@@ -99,16 +114,20 @@ class TestClaudeDrift:
         target = tmp_path / "settings.json"
         target.write_text(json.dumps(existing))
 
-        result = gen.diff(rules, target, AppConfig())
+        result = gen.diff(pol, target, AppConfig())
         assert result.matched is False
         assert "WebFetch(domain:stale.com)" in result.extra
 
     def test_extra_rule_detected(self, tmp_path: Path) -> None:
         """Existing settings.json with extra Bash deny not in sources."""
         gen = ClaudeGenerator()
-        rules = [
-            SecurityRule(Scope.EXECUTE, Action.DENY, "rm", Source.BASH_RULES),
-        ]
+        pol = policy(
+            {
+                "commands": {
+                    "deny": ["rm"],
+                },
+            }
+        )
         existing = {
             "permissions": {
                 "deny": ["Bash(rm)", "Bash(rm *)", "Bash(docker run:*)"],
@@ -120,7 +139,7 @@ class TestClaudeDrift:
         target = tmp_path / "settings.json"
         target.write_text(json.dumps(existing))
 
-        result = gen.diff(rules, target, AppConfig())
+        result = gen.diff(pol, target, AppConfig())
         assert result.matched is False
         assert "Bash(docker run:*)" in result.extra
 
@@ -131,8 +150,8 @@ class TestClaudeNetworkConfigDrift:
     def test_missing_network_config_key(self, tmp_path: Path) -> None:
         """Generated has allowLocalBinding but existing doesn't → missing."""
         gen = ClaudeGenerator()
-        config = AppConfig(network_config={"allowLocalBinding": True})
-        rules: list[SecurityRule] = []
+        config = AppConfig()
+        pol = policy({"network": {"localBinding": True}})
         existing = {
             "permissions": {"deny": [], "ask": [], "allow": []},
             "sandbox": {"network": {"allowedDomains": []}},
@@ -140,15 +159,15 @@ class TestClaudeNetworkConfigDrift:
         target = tmp_path / "settings.json"
         target.write_text(json.dumps(existing))
 
-        result = gen.diff(rules, target, config)
+        result = gen.diff(pol, target, config)
         assert result.matched is False
         assert "network.config:allowLocalBinding" in result.missing
 
     def test_extra_network_config_key(self, tmp_path: Path) -> None:
         """Existing has httpProxyPort but generated doesn't → extra."""
         gen = ClaudeGenerator()
-        config = AppConfig()  # no network_config
-        rules: list[SecurityRule] = []
+        config = AppConfig()
+        pol = policy()
         existing = {
             "permissions": {"deny": [], "ask": [], "allow": []},
             "sandbox": {"network": {"allowedDomains": [], "httpProxyPort": 8080}},
@@ -156,29 +175,40 @@ class TestClaudeNetworkConfigDrift:
         target = tmp_path / "settings.json"
         target.write_text(json.dumps(existing))
 
-        result = gen.diff(rules, target, config)
+        result = gen.diff(pol, target, config)
         assert result.matched is False
         assert "network.config:httpProxyPort" in result.extra
 
     def test_matching_network_config_no_drift(self, tmp_path: Path) -> None:
         """Both sides have same network config keys → matched."""
         gen = ClaudeGenerator()
-        config = AppConfig(
-            network_config={"allowLocalBinding": True, "httpProxyPort": 8080}
+        config = AppConfig()
+        pol = policy(
+            {
+                "network": {"localBinding": True},
+                "extensions": {
+                    "claude": {"sandbox": {"network": {"httpProxyPort": 8080}}}
+                },
+            }
         )
-        rules: list[SecurityRule] = []
-        generated = json.loads(gen.generate(rules, config))
+        generated = json.loads(gen.generate(pol, config))
         target = tmp_path / "settings.json"
         target.write_text(json.dumps(generated))
 
-        result = gen.diff(rules, target, config)
+        result = gen.diff(pol, target, config)
         assert result.matched is True
 
     def test_value_mismatch_detected(self, tmp_path: Path) -> None:
         """Same key, different value → both missing and extra reported."""
         gen = ClaudeGenerator()
-        config = AppConfig(network_config={"httpProxyPort": 8080})
-        rules: list[SecurityRule] = []
+        config = AppConfig()
+        pol = policy(
+            {
+                "extensions": {
+                    "claude": {"sandbox": {"network": {"httpProxyPort": 8080}}}
+                }
+            }
+        )
         existing = {
             "permissions": {"deny": [], "ask": [], "allow": []},
             "sandbox": {"network": {"allowedDomains": [], "httpProxyPort": 9090}},
@@ -186,7 +216,7 @@ class TestClaudeNetworkConfigDrift:
         target = tmp_path / "settings.json"
         target.write_text(json.dumps(existing))
 
-        result = gen.diff(rules, target, config)
+        result = gen.diff(pol, target, config)
         assert result.matched is False
         # Value mismatch: generated=8080, existing=9090
         assert (
@@ -197,13 +227,15 @@ class TestClaudeNetworkConfigDrift:
     def test_mixed_drift_scenario(self, tmp_path: Path) -> None:
         """Mix of matching, missing, and extra network config keys."""
         gen = ClaudeGenerator()
-        config = AppConfig(
-            network_config={
-                "allowLocalBinding": True,
-                "httpProxyPort": 8080,
+        config = AppConfig()
+        pol = policy(
+            {
+                "network": {"localBinding": True},
+                "extensions": {
+                    "claude": {"sandbox": {"network": {"httpProxyPort": 8080}}}
+                },
             }
         )
-        rules: list[SecurityRule] = []
         existing = {
             "permissions": {"deny": [], "ask": [], "allow": []},
             "sandbox": {
@@ -217,7 +249,7 @@ class TestClaudeNetworkConfigDrift:
         target = tmp_path / "settings.json"
         target.write_text(json.dumps(existing))
 
-        result = gen.diff(rules, target, config)
+        result = gen.diff(pol, target, config)
         assert result.matched is False
         assert "network.config:httpProxyPort" in result.missing
         assert "network.config:socksProxyPort" in result.extra
@@ -229,7 +261,7 @@ class TestClaudeFilesystemConfigDrift:
     def test_missing_filesystem_key(self, tmp_path: Path) -> None:
         """Generated has allowWrite but existing doesn't → missing."""
         gen = ClaudeGenerator()
-        config = AppConfig(filesystem_config={"allowWrite": [".", "/tmp"]})
+        config = AppConfig()
         existing = {
             "permissions": {"deny": [], "ask": [], "allow": []},
             "sandbox": {"network": {"allowedDomains": []}},
@@ -237,7 +269,7 @@ class TestClaudeFilesystemConfigDrift:
         target = tmp_path / "settings.json"
         target.write_text(json.dumps(existing))
 
-        result = gen.diff([], target, config)
+        result = gen.diff(policy(), target, config)
         assert result.matched is False
         assert "filesystem.config:allowWrite" in result.missing
 
@@ -255,14 +287,14 @@ class TestClaudeFilesystemConfigDrift:
         target = tmp_path / "settings.json"
         target.write_text(json.dumps(existing))
 
-        result = gen.diff([], target, config)
+        result = gen.diff(policy(), target, config)
         assert result.matched is False
         assert "filesystem.config:denyRead" in result.extra
 
     def test_value_mismatch_filesystem_key(self, tmp_path: Path) -> None:
-        """Same key, different value → both missing and extra reported."""
+        """A managed-empty list populated by hand → both missing and extra."""
         gen = ClaudeGenerator()
-        config = AppConfig(filesystem_config={"denyRead": ["~/.ssh"]})
+        config = AppConfig()
         existing = {
             "permissions": {"deny": [], "ask": [], "allow": []},
             "sandbox": {
@@ -273,7 +305,7 @@ class TestClaudeFilesystemConfigDrift:
         target = tmp_path / "settings.json"
         target.write_text(json.dumps(existing))
 
-        result = gen.diff([], target, config)
+        result = gen.diff(policy(), target, config)
         assert result.matched is False
         assert "filesystem.config:denyRead" in result.missing
         assert "filesystem.config:denyRead" in result.extra
@@ -292,17 +324,19 @@ class TestClaudeNoPerpetualDrift:
         from twsrt.lib.claude import selective_merge
 
         gen = ClaudeGenerator()
-        config = AppConfig(
-            filesystem_config={
-                "allowWrite": ["."],
-                "denyRead": ["~/.ssh"],
-                "denyWrite": ["**/.env"],
+        config = AppConfig()
+        pol = policy(
+            {
+                "filesystem": {
+                    "read": {
+                        "deny": ["~/.ssh"],
+                    },
+                    "write": {
+                        "deny": ["**/.env"],
+                    },
+                },
             }
         )
-        rules = [
-            SecurityRule(Scope.READ, Action.DENY, "~/.ssh", Source.SRT_FILESYSTEM),
-            SecurityRule(Scope.WRITE, Action.DENY, "**/.env", Source.SRT_FILESYSTEM),
-        ]
         # Target written by an older twsrt: deny lists still populated.
         stale = {
             "permissions": {"deny": ["Read(~/.ssh)"], "ask": [], "allow": []},
@@ -318,10 +352,10 @@ class TestClaudeNoPerpetualDrift:
         target = tmp_path / "settings.json"
         target.write_text(json.dumps(stale))
 
-        merged = selective_merge(target, json.loads(gen.generate(rules, config)))
+        merged = selective_merge(target, json.loads(gen.generate(pol, config)))
         target.write_text(json.dumps(merged))
 
-        result = gen.diff(rules, target, config)
+        result = gen.diff(pol, target, config)
         assert result.matched is True, (result.missing, result.extra)
 
 
@@ -331,7 +365,7 @@ class TestClaudeSandboxConfigDrift:
     def test_missing_sandbox_key(self, tmp_path: Path) -> None:
         """Generated has enabled but existing doesn't → missing."""
         gen = ClaudeGenerator()
-        config = AppConfig(sandbox_config={"enabled": True})
+        config = AppConfig()
         existing = {
             "permissions": {"deny": [], "ask": [], "allow": []},
             "sandbox": {"network": {"allowedDomains": []}},
@@ -339,7 +373,7 @@ class TestClaudeSandboxConfigDrift:
         target = tmp_path / "settings.json"
         target.write_text(json.dumps(existing))
 
-        result = gen.diff([], target, config)
+        result = gen.diff(policy(), target, config)
         assert result.matched is False
         assert "sandbox.config:enabled" in result.missing
 
@@ -357,19 +391,19 @@ class TestClaudeSandboxConfigDrift:
         target = tmp_path / "settings.json"
         target.write_text(json.dumps(existing))
 
-        result = gen.diff([], target, config)
+        result = gen.diff(policy(), target, config)
         assert result.matched is False
         assert "sandbox.config:ignoreViolations" in result.extra
 
     def test_weakened_posture_is_drift(self, tmp_path: Path) -> None:
         """ADR 0010: the fixed posture is owned, so a hand edit is reported."""
         gen = ClaudeGenerator()
-        document = json.loads(gen.generate([], AppConfig()))
+        document = json.loads(gen.generate(policy(), AppConfig()))
         document["sandbox"]["allowUnsandboxedCommands"] = True
         target = tmp_path / "settings.json"
         target.write_text(json.dumps(document))
 
-        result = gen.diff([], target, AppConfig())
+        result = gen.diff(policy(), target, AppConfig())
 
         assert result.matched is False
         assert "sandbox.config:allowUnsandboxedCommands" in result.missing
@@ -378,15 +412,20 @@ class TestClaudeSandboxConfigDrift:
     def test_matching_all_sandbox_keys_no_drift(self, tmp_path: Path) -> None:
         """All sandbox keys match → no drift."""
         gen = ClaudeGenerator()
-        config = AppConfig(
-            filesystem_config={"denyRead": ["~/.ssh"]},
-            sandbox_config={"enabled": True},
+        config = AppConfig()
+        pol = policy(
+            {
+                "filesystem": {"read": {"deny": ["~/.ssh"]}},
+                "extensions": {
+                    "claude": {"sandbox": {"ignoreViolations": {"*": ["/usr/bin"]}}}
+                },
+            }
         )
-        generated = json.loads(gen.generate([], config))
+        generated = json.loads(gen.generate(pol, config))
         target = tmp_path / "settings.json"
         target.write_text(json.dumps(generated))
 
-        result = gen.diff([], target, config)
+        result = gen.diff(pol, target, config)
         assert result.matched is True
 
 
@@ -394,9 +433,13 @@ class TestCopilotDrift:
     def test_extra_flag_detected(self, tmp_path: Path) -> None:
         """Existing flags with extra --deny-tool not in bash-rules."""
         gen = CopilotGenerator()
-        rules = [
-            SecurityRule(Scope.EXECUTE, Action.DENY, "rm", Source.BASH_RULES),
-        ]
+        rules = policy(
+            {
+                "commands": {
+                    "deny": ["rm"],
+                },
+            }
+        )
         target = tmp_path / "copilot-flags.txt"
         target.write_text("--deny-tool 'shell(rm)'\n--deny-tool 'shell(docker)'\n")
 
@@ -408,9 +451,13 @@ class TestCopilotDrift:
         """Existing flags match generated → matched=True."""
         gen = CopilotGenerator()
         config = AppConfig()
-        rules = [
-            SecurityRule(Scope.EXECUTE, Action.DENY, "rm", Source.BASH_RULES),
-        ]
+        rules = policy(
+            {
+                "commands": {
+                    "deny": ["rm"],
+                },
+            }
+        )
         output = gen.generate(rules, config)
         target = tmp_path / "copilot-flags.txt"
         target.write_text(output + "\n")
@@ -421,10 +468,13 @@ class TestCopilotDrift:
     def test_diff_detects_missing_allow_url(self, tmp_path: Path) -> None:
         """Missing --allow-url line detected as drift."""
         gen = CopilotGenerator()
-        rules = [
-            SecurityRule(Scope.NETWORK, Action.ALLOW, "github.com", Source.SRT_NETWORK),
-            SecurityRule(Scope.NETWORK, Action.ALLOW, "pypi.org", Source.SRT_NETWORK),
-        ]
+        rules = policy(
+            {
+                "network": {
+                    "allow": ["github.com", "pypi.org"],
+                },
+            }
+        )
         # Target only has one of two
         target = tmp_path / "copilot-flags.txt"
         target.write_text("--allow-url 'github.com'\n")
@@ -436,9 +486,13 @@ class TestCopilotDrift:
     def test_diff_detects_extra_allow_url(self, tmp_path: Path) -> None:
         """Extra --allow-url line not in SRT detected as drift."""
         gen = CopilotGenerator()
-        rules = [
-            SecurityRule(Scope.NETWORK, Action.ALLOW, "github.com", Source.SRT_NETWORK),
-        ]
+        rules = policy(
+            {
+                "network": {
+                    "allow": ["github.com"],
+                },
+            }
+        )
         target = tmp_path / "copilot-flags.txt"
         target.write_text("--allow-url 'github.com'\n--allow-url 'stale.com'\n")
 
@@ -449,12 +503,13 @@ class TestCopilotDrift:
     def test_diff_detects_missing_deny_url(self, tmp_path: Path) -> None:
         """Missing --deny-url line detected as drift."""
         gen = CopilotGenerator()
-        rules = [
-            SecurityRule(Scope.NETWORK, Action.DENY, "evil.com", Source.SRT_NETWORK),
-            SecurityRule(
-                Scope.NETWORK, Action.DENY, "*.tracker.net", Source.SRT_NETWORK
-            ),
-        ]
+        rules = policy(
+            {
+                "network": {
+                    "deny": ["evil.com", "*.tracker.net"],
+                },
+            }
+        )
         target = tmp_path / "copilot-flags.txt"
         target.write_text("--deny-url 'evil.com'\n")
 

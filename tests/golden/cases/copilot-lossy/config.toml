@@ -1,0 +1,28 @@
+# Migrated from config.toml by twsrt migrate.
+# Review it, then run twsrt with -c pointing here.
+schema_version = 2
+policy_output = "out/policy.json"
+default_profile = "default"
+
+[fragments.read-default]
+path = "policy/read-default.jsonc"
+
+[fragments.srt-base]
+path = "policy/srt-base.jsonc"
+
+[fragments.bash-base]
+path = "policy/bash-base.jsonc"
+
+[profiles.default]
+fragments = ["read-default", "srt-base", "bash-base"]
+
+# Translations accepted for this fixture (U3).
+[fidelity.accept]
+copilot = ["path-glob-dropped:**/.twsrt", "path-relative-dropped:relative-secret", "path-glob-dropped:/**/*.lock", "host-port-widened:api.example.com:443", "local-binding-widened:network.localBinding"]
+copilot-jetbrains = ["path-glob-dropped:**/.twsrt", "path-relative-dropped:relative-secret", "path-glob-dropped:/**/*.lock", "host-port-widened:api.example.com:443", "local-binding-widened:network.localBinding", "command-rules-missing:sudo", "command-rules-missing:git push"]
+
+[targets]
+srt_settings = "out/srt-settings.json"
+copilot_output = "targets/copilot/flags.txt"
+copilot_settings = "targets/copilot/settings.json"
+copilot_jetbrains_xml = ["targets/jetbrains/IntelliJIdea2026.2/options/github-copilot.xml"]

@@ -1,0 +1,28 @@
+{
+  "enabled": true,
+  "filesystem": {
+    "denyRead": [
+      "~/secrets"
+    ],
+    "denyWrite": [
+      "<ROOT>/.twsrt",
+      "<ROOT>/config.toml",
+      "<ROOT>/out/policy.json",
+      "<ROOT>/out/srt-settings.json",
+      "<ROOT>/policy/bash-base.jsonc",
+      "<ROOT>/policy/read-default.jsonc",
+      "<ROOT>/policy/srt-base.jsonc",
+      "<ROOT>/policy/srt-cloud.jsonc",
+      "~/secrets"
+    ],
+    "allowWrite": [
+      "."
+    ]
+  },
+  "network": {
+    "allowedDomains": [
+      "github.com"
+    ],
+    "deniedDomains": []
+  }
+}

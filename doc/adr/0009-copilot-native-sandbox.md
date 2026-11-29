@@ -6,6 +6,8 @@
 - **Implementation:** `src/twsrt/lib/copilot_sandbox.py` (policy builder),
   `src/twsrt/lib/copilot.py` (settings.json + flags), `src/twsrt/lib/copilot_jetbrains.py`
   (github-copilot.xml), `src/twsrt/bin/cli.py` (staging, lock skip)
+- **Amended by:** ADR 0011 (credentials: `--secret-env-vars` and `sandbox.credentials`), ADR 0012
+  (translations reported as findings; JetBrains command rules are `lossy-unsafe`)
 - **Related:** ADR 0001 (`denyRead` ⇒ `denyWrite`), ADR 0004 (per-project policy), ADR 0008
   (policy files write-denied); research `thoughts/research/2026-11-23-copilot-native-sandbox-cli-intellij.md`
   (probe evidence, §7.3–7.4)
@@ -99,7 +101,9 @@ dev-tool grants, and `deniedUrls` blocks the web-fetch tool.
 
 - IntelliJ gets a twsrt-managed sandbox policy for the first time.
 - One canonical policy drives Claude, Codex, Copilot CLI and Copilot IntelliJ.
-- Git credentials are masked (`auth.git`/`auth.gh`), which SRT never offered.
+- Git credentials are masked (`auth.git`/`auth.gh`), which SRT never offered. (Amended
+  2026-11-29: srt 0.0.83 masks environment variables with `credentials.envVars`, but has no git
+  or gh credential helper; credentials are now declared once for every target, ADR 0011.)
 
 **Negative / risks**
 

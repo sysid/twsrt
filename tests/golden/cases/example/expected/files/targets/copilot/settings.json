@@ -1,0 +1,66 @@
+{
+  "sandbox": {
+    "enabled": true,
+    "allowBypass": false,
+    "addCurrentWorkingDirectory": true,
+    "allowDevToolAccess": true,
+    "sandboxMcpServers": true,
+    "sandboxLspServers": true,
+    "sandboxExtensions": true,
+    "auth": {
+      "git": true,
+      "gh": true
+    },
+    "userPolicy": {
+      "filesystem": {
+        "readwritePaths": [
+          "<ROOT>/home/dev",
+          "<ROOT>/home/scratch"
+        ],
+        "readonlyPaths": [
+          "<ROOT>/config.toml",
+          "<ROOT>/home/notes.txt",
+          "<ROOT>/out/policy.json",
+          "<ROOT>/out/srt-settings.json",
+          "<ROOT>/policy/bash-base.jsonc",
+          "<ROOT>/policy/read-default.jsonc",
+          "<ROOT>/policy/srt-base.jsonc",
+          "<ROOT>/policy/srt-work.jsonc",
+          "<ROOT>/targets/copilot/settings.json",
+          "<ROOT>/targets/jetbrains/IntelliJIdea2026.2/options/github-copilot.xml"
+        ],
+        "deniedPaths": [
+          "<ROOT>/home/cloud/credentials",
+          "<ROOT>/home/secrets"
+        ]
+      },
+      "network": {
+        "allowOutbound": true,
+        "allowLocalNetwork": true,
+        "allowedHosts": [
+          "*.github.com",
+          "github.com",
+          "pypi.org",
+          "registry.example.com"
+        ],
+        "blockedHosts": [
+          "*.tracker.example",
+          "evil.example"
+        ]
+      },
+      "seatbelt": {
+        "keychainAccess": false
+      }
+    }
+  },
+  "allowedUrls": [
+    "*.github.com",
+    "github.com",
+    "pypi.org",
+    "registry.example.com:8443"
+  ],
+  "deniedUrls": [
+    "*.tracker.example",
+    "evil.example"
+  ]
+}

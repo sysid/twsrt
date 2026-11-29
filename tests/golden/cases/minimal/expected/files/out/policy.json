@@ -1,0 +1,22 @@
+{
+  "filesystem": {
+    "read": {
+      "default": "allow"
+    },
+    "write": {
+      "allow": [
+        "."
+      ],
+      "deny": [
+        "<ROOT>/config.toml",
+        "<ROOT>/out/policy.json",
+        "<ROOT>/out/srt-settings.json",
+        "<ROOT>/policy/read-default.jsonc",
+        "<ROOT>/policy/srt-base.jsonc"
+      ]
+    }
+  },
+  "network": {
+    "mode": "off"
+  }
+}

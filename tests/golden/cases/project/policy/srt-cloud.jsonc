@@ -1,0 +1,10 @@
+// migrated from srt/cloud.jsonc
+{
+  "filesystem": {
+    "read": {
+      "deny": [
+        "~/cloud"
+      ]
+    }
+  }
+}
