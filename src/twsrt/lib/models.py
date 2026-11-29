@@ -149,6 +149,10 @@ class AppConfig:
     network_config: dict[str, Any] = field(default_factory=dict)
     filesystem_config: dict[str, Any] = field(default_factory=dict)
     sandbox_config: dict[str, Any] = field(default_factory=dict)
+    # The vendor-neutral policy and per-target credential features; set by the
+    # CLI's 4.x bridge until the schema-2 loader replaces it (plan S07-S14).
+    policy: Any = None
+    credential_features: dict[str, frozenset[str]] = field(default_factory=dict)
 
     def require_sandbox(self, agent: str) -> None:
         """No agent gets a config for a policy that switches the sandbox off."""

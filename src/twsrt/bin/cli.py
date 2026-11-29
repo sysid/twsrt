@@ -1214,6 +1214,10 @@ def _compile(
     config.network_config = srt.network_config
     config.filesystem_config = srt.filesystem_config
     config.sandbox_config = srt.sandbox_config
+    from twsrt.lib.legacy.convert import bridge_features, bridge_policy
+
+    config.policy = bridge_policy(compiled)
+    config.credential_features = bridge_features(config.policy.credentials)
     return config, compiled
 
 
