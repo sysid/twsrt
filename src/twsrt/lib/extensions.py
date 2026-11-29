@@ -77,6 +77,8 @@ TWSRT_ONLY_SRT_KEYS = {("", "enabled")}
 OWNED: dict[str, dict[str, str]] = {
     "srt": {
         "enabled": "posture",
+        # true makes srt drop every filesystem rule, policy-file denies included.
+        "filesystem.disabled": "posture",
         "credentials": "credentials",
         "network.allowedDomains": "network",
         "network.deniedDomains": "network",

@@ -60,6 +60,8 @@ class TestRejected:
             ("srt", {"filesystem": {"denyRead": ["~/x"]}}, "filesystem"),
             ("srt", {"credentials": {}}, "credentials"),
             ("srt", {"enabled": False}, "posture"),
+            # srt then drops every filesystem rule, policy-file denies included.
+            ("srt", {"filesystem": {"disabled": True}}, "posture"),
             ("copilot", {"sandbox": {"allowBypass": True}}, "posture"),
             ("codex", {"default_permissions": "x"}, "posture"),
         ],
