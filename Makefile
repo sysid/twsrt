@@ -134,6 +134,22 @@ clean-pyc:
 # Misc \
 MISC:  ## ############################################################
 
+# The tape and its setup live in the git-ignored thoughts/ tree, so this target
+# works only in a checkout that has them. The leak check greps the transcript
+# for the recording user's home and login; it runs after vhs, so on a failure
+# the tracked doc/demo.* are already overwritten: restore them with git.
+DEMO_DIR := thoughts/docs/demo
+
+.PHONY: demo
+demo:  ## re-record doc/demo.gif + doc/demo.mp4 with vhs (plain terminal only), then leak-check
+	@test -f $(DEMO_DIR)/demo.tape || { echo "$(DEMO_DIR)/demo.tape not found (thoughts/ is not versioned)"; exit 1; }
+	vhs $(DEMO_DIR)/demo.tape
+	@if grep -n -i -E '/Users/|$(shell id -un)' $(DEMO_DIR)/demo.txt; then \
+		echo "leak check failed: $(DEMO_DIR)/demo.txt names the local user; do not commit doc/demo.*"; \
+		exit 1; \
+	fi
+	@echo "leak check clean; watch doc/demo.gif once before committing"
+
 define PRINT_HELP_PYSCRIPT
 import re, sys
 

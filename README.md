@@ -2,7 +2,9 @@
   <img src="doc/twsrt-logo.png" width="300" />
 </p>
 
-# Trustworthy Sandbox Rule Translation
+# Trustworthy Sandbox Rule Translator
+
+> One policy. Many sandboxes.
 
 ![demo](./doc/demo.gif)
 
