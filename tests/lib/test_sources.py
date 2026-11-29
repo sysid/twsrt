@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from twsrt.lib.models import Action, Scope, Source
-from twsrt.lib.sources import read_bash_rules, read_srt
+from twsrt.lib.legacy.sources import read_bash_rules, read_srt
 
 
 class TestReadSrt:

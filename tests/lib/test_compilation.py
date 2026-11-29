@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from twsrt.lib.config import load_config
+from twsrt.lib.legacy.config import load_config
 from twsrt.lib.models import Action, Scope
-from twsrt.lib.profiles import resolve_profile
-from twsrt.lib.sources import compile_sources, serialize_document
+from twsrt.lib.legacy.profiles import resolve_profile
+from twsrt.lib.legacy.sources import compile_sources, serialize_document
 
 
 def configured_profile(tmp_path: Path, srt_work: str, bash_work: str) -> Path:

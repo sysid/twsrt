@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from twsrt.lib.config import load_config
+from twsrt.lib.legacy.config import load_config
 from twsrt.lib.doctor import Finding, diagnose
 
 

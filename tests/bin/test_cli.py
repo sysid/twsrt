@@ -9,7 +9,7 @@ import pytest
 from typer.testing import CliRunner
 
 from twsrt.bin.cli import __version__, _editor_argv, _resolve_editor, app
-from twsrt.lib.config import load_config
+from twsrt.lib.legacy.config import load_config
 from twsrt.lib.models import Action, Scope, SecurityRule, Source
 
 runner = CliRunner()
@@ -1743,7 +1743,7 @@ class TestInitMinimalConfig:
             assert line in content
 
     def test_the_initial_config_configures_no_agent(self, tmp_path: Path) -> None:
-        from twsrt.lib.config import load_config
+        from twsrt.lib.legacy.config import load_config
 
         config = load_config(self._init(tmp_path))
 
@@ -1755,7 +1755,7 @@ class TestInitMinimalConfig:
         self, tmp_path: Path
     ) -> None:
         """No output key is set: nothing lands in ~ until the user opts in."""
-        from twsrt.lib.config import load_config
+        from twsrt.lib.legacy.config import load_config
 
         config_path = self._init(tmp_path)
         config = load_config(config_path)
@@ -1779,7 +1779,7 @@ class TestInitMinimalConfig:
             assert line in content
 
     def test_the_initial_config_configures_no_bash_source(self, tmp_path: Path) -> None:
-        from twsrt.lib.config import load_config
+        from twsrt.lib.legacy.config import load_config
 
         config = load_config(self._init(tmp_path))
 
@@ -1787,7 +1787,7 @@ class TestInitMinimalConfig:
 
     def test_uncommenting_the_bash_source_enables_it(self, tmp_path: Path) -> None:
         """The commented defaults are complete: removing `# ` is all it takes."""
-        from twsrt.lib.config import load_config
+        from twsrt.lib.legacy.config import load_config
 
         config_path = self._init(tmp_path)
         enabled = (

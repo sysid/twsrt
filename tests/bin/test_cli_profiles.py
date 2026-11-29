@@ -8,8 +8,8 @@ import pytest
 from typer.testing import CliRunner
 
 from twsrt.bin.cli import app
-from twsrt.lib.config import load_config
-from twsrt.lib.profiles import resolve_profile
+from twsrt.lib.legacy.config import load_config
+from twsrt.lib.legacy.profiles import resolve_profile
 
 runner = CliRunner()
 

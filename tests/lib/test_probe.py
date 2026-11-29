@@ -24,7 +24,7 @@ from twsrt.lib.probe import (
     run_probe,
     scratch_root,
 )
-from twsrt.lib.sources import parse_srt_document
+from twsrt.lib.legacy.sources import parse_srt_document
 
 SETTINGS = Path("/settings/.srt-settings.json")
 
