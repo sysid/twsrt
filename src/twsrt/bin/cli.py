@@ -413,6 +413,38 @@ def edit(
 
 
 @app.command()
+def migrate(
+    ctx: typer.Context,
+    out: Path = typer.Option(
+        ...,
+        "--out",
+        help="New or empty directory for the schema-2 config.toml and fragments",
+    ),
+) -> None:
+    """Convert a twsrt 4.x configuration (-c) into schema 2 under --out.
+
+    Writes one common-schema fragment per 4.x fragment (policy/<kind>-<name>.jsonc),
+    a read-default fragment and a config.toml with the same profiles and
+    targets. Nothing outside --out is touched. Lists on stderr every srt key
+    that became a vendor extension. Review the result, then run twsrt with
+    -c DIR/config.toml.
+    """
+    from twsrt.lib.migrate import migrate as convert
+
+    try:
+        result = convert(ctx.obj["config_path"], out)
+    except (OSError, ValueError) as exc:
+        log.debug("Migration failed", exc_info=True)
+        _error(str(exc))
+        raise typer.Exit(1)
+    for line in result.moved:
+        _note(f"moved into an extension: {line}")
+    for path in result.written:
+        _wrote(f"Wrote: {path}")
+    typer.echo(str(out / "config.toml"))
+
+
+@app.command()
 def profiles(ctx: typer.Context) -> None:
     """List the configured profiles and the fragments each one resolves to.
 
