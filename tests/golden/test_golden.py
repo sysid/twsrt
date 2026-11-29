@@ -129,6 +129,9 @@ def _run_case(case: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dic
                 # The policy denies writing any .twsrt below the repository
                 # (ADR 0004), so the expected copy uses a neutral name.
                 relative = relative.replace(".twsrt/", "dot-twsrt/")
+                # Stored as is, the generated `*` .gitignore would hide its
+                # sibling goldens from git.
+                relative = relative.replace("/.gitignore", "/dot-gitignore")
                 produced[f"files/{relative}"] = _normalize(path.read_text(), root)
 
     for profile in PROBE_PROFILES[case]:
