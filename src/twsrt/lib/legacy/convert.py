@@ -113,7 +113,14 @@ def _network(
 
 
 def _credentials(section: dict[str, Any], source: str) -> dict[str, Any]:
-    unknown = sorted(set(section) - {"envVars"})
+    # srt's default; twsrt never emits the cleartext escape hatch, so only
+    # the default converts.
+    if section.get("allowPlaintextInject") is True:
+        raise ValueError(
+            f"{source}: credentials.allowPlaintextInject = true sends credentials in "
+            "cleartext; twsrt does not generate it. Remove it or set it to false"
+        )
+    unknown = sorted(set(section) - {"envVars", "allowPlaintextInject"})
     if unknown:
         raise ValueError(
             f"{source}: credentials.{unknown[0]} is not supported; only envVars"
