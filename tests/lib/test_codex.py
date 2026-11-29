@@ -664,6 +664,22 @@ class TestCodexTranslationTable:
         assert ("command-ask-default", "approx", "git push") in codes
         assert ("command-allow-skipped", "lossy-safe", "gh pr view") in codes
 
+    def test_command_deny_without_rules_file_is_a_dropped_restriction(
+        self, tmp_path: Path
+    ) -> None:
+        config = AppConfig(codex_config_path=tmp_path / "config.toml")
+        pol = policy({"commands": {"deny": ["rm"]}})
+        assert ("command-rules-missing", "lossy-unsafe", "rm") in _codes(pol, config)
+
+    def test_command_deny_with_rules_file_is_exact(self, tmp_path: Path) -> None:
+        config = AppConfig(
+            codex_config_path=tmp_path / "config.toml",
+            codex_rules_path=tmp_path / "twsrt.rules",
+        )
+        pol = policy({"commands": {"deny": ["rm"]}})
+        codes = {code for code, _, _ in _codes(pol, config)}
+        assert "command-rules-missing" not in codes
+
     def test_unconfined_tools_and_silent_deactivation_are_unsupported(self) -> None:
         codes = {(code, fidelity) for code, fidelity, _ in _codes(policy())}
         assert ("posture-unconfined-tools", "unsupported") in codes
