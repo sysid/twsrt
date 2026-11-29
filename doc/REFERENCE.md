@@ -221,7 +221,7 @@ emitted; in flags-only mode the SRT wrapper enforces paths and domains.
 | `allowWrite` absolute or home path | `Edit(//p)` / `Edit(~/p)` allow (+ `/**` for directories); see [ADR 0002](adr/0002-claude-file-rules-as-permission-rules.md) | `--allow-tool 'shell'`, `'read'`, `'edit'`, `'write'` (once) | profile workspace root |
 | `allowWrite` relative path | `Edit(p)` allow, left relative so it anchors at the launch cwd (+ `/**`) | as above | named path → filesystem `write`; `.` omitted |
 | `allowedDomains` | `WebFetch(domain:X)` allow + `sandbox.network.allowedDomains` | `--allow-url 'X'` | domain `allow` |
-| `deniedDomains` | `WebFetch(domain:X)` deny | `--deny-url 'X'` | domain `deny` |
+| `deniedDomains` | `WebFetch(domain:X)` deny + `sandbox.network.deniedDomains` | `--deny-url 'X'` | domain `deny` |
 | Bash `allow` | — | — | not compiled (would auto-approve unsandboxed execution; warned) |
 | Bash `deny` | `Bash(c)`, `Bash(c *)` deny | `--deny-tool 'shell(c)'` | prefix `forbidden` |
 | Bash `ask` | `Bash(c)`, `Bash(c *)` ask | `--deny-tool 'shell(c)'` (lossy; warned) | not compiled (Codex prompts by default; warned) |
@@ -247,13 +247,15 @@ source and silently matches nothing.
 
 ## Claude sandbox key mapping
 
-Claude Code's `sandbox` section has 18 configurable keys. twsrt manages a
-subset from the compiled SRT document and two keys with a fixed value.
+The table lists the 20 keys of Claude Code's `sandbox` section that twsrt
+knows. twsrt manages a subset from the compiled SRT document and four keys with
+a fixed value.
 
 | Claude Code key | SRT source | Status |
 |---|---|---|
 | `sandbox.network.allowedDomains` | `network.allowedDomains` | Managed |
-| `sandbox.network.deniedDomains` | (none) | Not generated: `deniedDomains` become `WebFetch(domain:X)` deny rules only |
+| `sandbox.network.deniedDomains` | `network.deniedDomains` | Managed; also emitted as `WebFetch(domain:X)` deny rules for the in-process tool |
+| `sandbox.network.strictAllowlist` | (fixed) | Always `true`: a host outside `allowedDomains` is denied, as in srt. Without it Claude hands the host to the permission mode, and bypass mode allows it |
 | `sandbox.network.allowLocalBinding` | `network.allowLocalBinding` | Managed (pass-through) |
 | `sandbox.network.allowUnixSockets` | `network.allowUnixSockets` | Managed (pass-through) |
 | `sandbox.network.allowAllUnixSockets` | `network.allowAllUnixSockets` | Managed (pass-through) |
@@ -270,6 +272,7 @@ subset from the compiled SRT document and two keys with a fixed value.
 | `sandbox.excludedCommands` | (none) | Claude-only; preserved. Each entry opens the sandbox and is not part of the policy |
 | `sandbox.autoAllowBashIfSandboxed` | (none) | Claude-only; preserved |
 | `sandbox.allowUnsandboxedCommands` | (fixed) | Always `false`; `diff` reports a hand edit |
+| `sandbox.failIfUnavailable` | (fixed) | Always `true`: Claude exits at startup instead of running commands unsandboxed when the sandbox cannot start; `diff` reports a hand edit |
 
 **Pass-through** keys are copied verbatim; one absent from SRT is removed from
 the target, so nothing another profile or a hand edit loosened survives a
@@ -373,13 +376,16 @@ are left out for brevity):
   "additionalDirectories": ["/home/user/other-project"],
   "sandbox": {
     "network": {
-      "allowedDomains": ["*.github.com", "github.com"]
+      "allowedDomains": ["*.github.com", "github.com"],
+      "deniedDomains": [],
+      "strictAllowlist": true
     },
     "autoAllowBashIfSandboxed": true,
     "excludedCommands": ["docker"],
     "filesystem": { "denyRead": [], "denyWrite": [], "allowWrite": [] },
     "enabled": true,
-    "allowUnsandboxedCommands": false
+    "allowUnsandboxedCommands": false,
+    "failIfUnavailable": true
   }
 }
 ```
@@ -398,6 +404,8 @@ What changed and what did not:
   additionalDirectories     ← PRESERVED
   sandbox.network
     ├─ allowedDomains       ← REPLACED
+    ├─ deniedDomains        ← REPLACED  (hand-added hosts dropped, warned)
+    ├─ strictAllowlist      ← SET to true
     └─ allowLocalBinding    ← REMOVED   (managed; not set in SRT)
   sandbox.filesystem
     ├─ denyRead             ← RESET to [] (enforced through permission rules)
@@ -405,6 +413,7 @@ What changed and what did not:
     └─ allowWrite           ← RESET to []
   sandbox.enabled           ← SET to true
   sandbox.allowUnsand...    ← SET to false
+  sandbox.failIfUnavail...  ← SET to true
   sandbox.autoAllowBash...  ← PRESERVED
   sandbox.excludedCommands  ← PRESERVED
 ```
@@ -526,6 +535,15 @@ profile extends the built-in `:workspace` base (workspace and tmp writable,
 - `allowedDomains`/`deniedDomains` become the network `domains` allowlist. The
   `domains` table is always emitted, even empty: an empty map blocks all
   domain traffic, matching SRT allowlist semantics.
+- `features.network_proxy = true` is always written (top-level `[features]`,
+  other features preserved, a `[features.network_proxy]` table replaced
+  because its own `domains` would apply over the profile's). Codex enforces
+  `domains` only through its local proxy; with `network.enabled = true` and
+  the proxy off, sandboxed commands get unrestricted egress (codex-rs 0.172.0
+  `sandboxing/src/seatbelt.rs`). `diff` reports any other value; replacing
+  a `[features.network_proxy]` table is warned. `--disable network_proxy`,
+  `-c features.network_proxy=false` or the key in another config layer turn
+  the proxy off unseen; twsrt warns on every render.
 - Exact Unix socket paths become `unix_sockets` allow entries; directory
   entries are skipped with a warning. `allowAllUnixSockets: true` becomes
   `network.dangerously_allow_all_unix_sockets = true`.
@@ -592,6 +610,7 @@ silent-weakening vector and checked by `diff`:
 | `approval_policy` | `"on-request"` | A stale `never` auto-approving escalations |
 | `approvals_reviewer` | `"user"` | Delegating approval decisions to the model |
 | `allow_login_shell` | `false` | Login-shell environments bypassing the profile (stricter than Codex's default `true`) |
+| `features.network_proxy` | `true` | Proxy off → `domains` ignored, unrestricted egress; a `[features.network_proxy]` table is replaced (warned) |
 | `[permissions.twsrt]` | generated | The profile itself |
 
 Everything else (projects, MCP servers, headers, WebSearch, apps,

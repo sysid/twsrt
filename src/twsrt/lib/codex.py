@@ -22,12 +22,25 @@ SILENT_DEACTIVATION_WARNING = (
     "verifies only the managed config.toml. Run `codex doctor` after "
     "changing other layers."
 )
+NETWORK_PROXY_OVERRIDE_WARNING = (
+    "`--disable network_proxy`, `-c features.network_proxy=false` or "
+    "features.network_proxy = false in any other Codex config layer (e.g. a "
+    "`-p` profile file) turns the network proxy off; Codex then ignores the "
+    "twsrt domain rules and sandboxed commands get unrestricted egress. twsrt "
+    "verifies only the managed config.toml."
+)
 _OWNED_TOP_LEVEL = {
     "default_permissions": _PROFILE_NAME,
     "approval_policy": "on-request",
     "approvals_reviewer": "user",
     "allow_login_shell": False,
 }
+# Codex enforces the profile's network.domains only through its local proxy;
+# with network enabled and this feature off, sandboxed commands get
+# unrestricted egress (codex-rs 0.172.0 sandboxing/src/seatbelt.rs). Owned
+# outright: a [features.network_proxy] table carries its own domains, which
+# Codex applies over the profile's.
+_OWNED_FEATURES = {"network_proxy": True}
 
 
 class CodexGenerator:
@@ -88,9 +101,9 @@ class CodexGenerator:
         if workspace_rules:
             filesystem[":workspace_roots"] = workspace_rules
 
-        # domains always emitted: an empty map blocks all domain traffic,
-        # matching SRT allowlist intent; omitting it would inherit :workspace
-        # network defaults.
+        # domains always emitted: with the proxy feature on (_OWNED_FEATURES)
+        # an empty map blocks all domain traffic, matching SRT allowlist
+        # intent; omitting it would inherit :workspace network defaults.
         network: dict[str, Any] = {
             "enabled": True,
             "domains": domains,
@@ -115,6 +128,7 @@ class CodexGenerator:
         profile["network"] = network
 
         output: dict[str, Any] = dict(_OWNED_TOP_LEVEL)
+        output["features"] = dict(_OWNED_FEATURES)
         output["permissions"] = {_PROFILE_NAME: profile}
         return tomlkit.dumps(output)
 
@@ -246,7 +260,17 @@ class CodexGenerator:
                 "Codex execution rules apply only to requests to run outside "
                 "the sandbox."
             )
+        target = config.codex_config_path
+        if target is not None and target.exists():
+            features = _features_table(tomlkit.parse(target.read_text()), target)
+            if isinstance(features.get("network_proxy"), dict):
+                warnings.append(
+                    f"{target}: twsrt owns features.network_proxy; -w will replace "
+                    "the [features.network_proxy] table and its settings with "
+                    "network_proxy = true"
+                )
         warnings.append(SILENT_DEACTIVATION_WARNING)
+        warnings.append(NETWORK_PROXY_OVERRIDE_WARNING)
         return warnings
 
     def write(self, rules: list[SecurityRule], config: AppConfig) -> None:
@@ -270,6 +294,12 @@ class CodexGenerator:
         _reject_legacy_sandbox(existing)
         for key, value in _OWNED_TOP_LEVEL.items():
             existing[key] = value
+
+        if "features" not in existing:
+            existing["features"] = tomlkit.table()
+        features = _features_table(existing, target)
+        for key, value in _OWNED_FEATURES.items():
+            features[key] = value
 
         permissions = existing.get("permissions")
         if permissions is None:
@@ -302,6 +332,14 @@ class CodexGenerator:
                 missing.append(f"config:{key}")
                 if actual is not None:
                     extra.append(f"config:{key}")
+
+        features = _features_table(existing, target)
+        for key, expected in _OWNED_FEATURES.items():
+            actual = features.get(key)
+            if actual != expected:
+                missing.append(f"config:features.{key}")
+                if actual is not None:
+                    extra.append(f"config:features.{key}")
 
         expected_profile = generated_permissions[_PROFILE_NAME].unwrap()
         permissions = existing.get("permissions", {})
@@ -427,6 +465,14 @@ def _reject_legacy_sandbox(document: Any) -> None:
             "Codex permission profiles cannot be combined with legacy settings: "
             + ", ".join(conflicts)
         )
+
+
+def _features_table(document: Any, target: Path) -> Any:
+    """The top-level features table, empty when absent; anything else is an error."""
+    features = document.get("features", {})
+    if not isinstance(features, dict):
+        raise ValueError(f"{target}: features must be a table")
+    return features
 
 
 def _atomic_write(path: Path, content: str) -> None:

@@ -103,6 +103,10 @@ absent versus `[]`.
    removed without replacement; `autoAllowBashIfSandboxed` and `excludedCommands` stay unmanaged and
    are preserved by the selective merge. Running one session without sandbox is a launch decision:
    `claude --settings '{"sandbox":{"enabled":false}}'`.
+   *Extended 2026-11-29:* the fixed posture also includes `sandbox.failIfUnavailable: true` and
+   `sandbox.network.strictAllowlist: true`. Claude's defaults fail open and send an unlisted
+   host to the permission mode, so the srt intent (no sandbox → no command; unlisted host → denied)
+   needs both keys (research `thoughts/research/2026-11-29-sandbox-catalog`, hazards H1, H10).
 6. **Claude gets one real file.** `claude_settings` names the file Claude reads
    (`~/.claude/settings.json`; any other file name is a load error) and is written in place by the
    selective merge. The symlink anchor, migration and `[claude_sync]` are removed. `diff` therefore

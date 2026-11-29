@@ -291,7 +291,33 @@ class TestClaudeGeneration:
         allow = output["permissions"]["allow"]
         assert "WebFetch(domain:evil.com)" not in allow
 
-    def test_denied_domains_not_in_sandbox_network(
+    def test_denied_domains_reach_the_sandbox_proxy(
+        self, gen: ClaudeGenerator, config: AppConfig
+    ) -> None:
+        """FR-006: WebFetch deny rules cover only the WebFetch tool; sandboxed
+        commands are checked against sandbox.network.deniedDomains, which
+        beats a wildcard allow such as *.tracker.net."""
+        rules = [
+            SecurityRule(
+                Scope.NETWORK, Action.ALLOW, "*.tracker.net", Source.SRT_NETWORK
+            ),
+            SecurityRule(
+                Scope.NETWORK, Action.DENY, "bad.tracker.net", Source.SRT_NETWORK
+            ),
+        ]
+        output = json.loads(gen.generate(rules, config))
+        assert output["sandbox"]["network"]["deniedDomains"] == ["bad.tracker.net"]
+
+    def test_unlisted_hosts_are_denied_instead_of_prompted(
+        self, gen: ClaudeGenerator, config: AppConfig
+    ) -> None:
+        """ADR 0010 decision 5: without strictAllowlist Claude hands a host outside
+        allowedDomains to the permission mode, and bypass mode allows it. srt
+        intent is that an unlisted host is denied."""
+        output = json.loads(gen.generate([], config))
+        assert output["sandbox"]["network"]["strictAllowlist"] is True
+
+    def test_denied_domains_not_in_allowed_domains(
         self, gen: ClaudeGenerator, config: AppConfig
     ) -> None:
         """NETWORK/DENY must NOT add to sandbox.network.allowedDomains."""
@@ -310,6 +336,7 @@ class TestClaudeGeneration:
         assert output["permissions"]["ask"] == []
         assert output["permissions"]["allow"] == []
         assert output["sandbox"]["network"]["allowedDomains"] == []
+        assert output["sandbox"]["network"]["deniedDomains"] == []
 
     def test_network_config_all_keys_in_sandbox_output(
         self, gen: ClaudeGenerator
@@ -344,10 +371,15 @@ class TestClaudeGeneration:
     def test_network_config_empty_omits_keys(
         self, gen: ClaudeGenerator, config: AppConfig
     ) -> None:
-        """US2: When no network_config keys present, sandbox.network has only allowedDomains."""
+        """US2: When no network_config keys present, sandbox.network has only
+        the owned host lists and the fixed strictAllowlist."""
         output = json.loads(gen.generate([], config))
         network = output["sandbox"]["network"]
-        assert list(network.keys()) == ["allowedDomains"]
+        assert sorted(network.keys()) == [
+            "allowedDomains",
+            "deniedDomains",
+            "strictAllowlist",
+        ]
 
     def test_network_config_coexists_with_domains(self, gen: ClaudeGenerator) -> None:
         """Pass-through keys and allowedDomains coexist in sandbox.network."""
@@ -477,6 +509,14 @@ class TestSandboxConfig:
         output = json.loads(gen.generate([], config))
         assert output["sandbox"]["allowUnsandboxedCommands"] is False
 
+    def test_a_sandbox_that_cannot_start_fails_closed(
+        self, gen: ClaudeGenerator, config: AppConfig
+    ) -> None:
+        """ADR 0010 decision 5: Claude's default is fail-open: commands run
+        unsandboxed when the sandbox cannot start."""
+        output = json.loads(gen.generate([], config))
+        assert output["sandbox"]["failIfUnavailable"] is True
+
     def test_a_disabled_canonical_sandbox_is_refused(
         self, gen: ClaudeGenerator
     ) -> None:
@@ -495,8 +535,13 @@ class TestSandboxConfig:
                     "sandbox": {
                         "enabled": False,
                         "allowUnsandboxedCommands": True,
+                        "failIfUnavailable": False,
                         "autoAllowBashIfSandboxed": True,
                         "excludedCommands": ["docker"],
+                        "network": {
+                            "strictAllowlist": False,
+                            "deniedDomains": ["stale.example"],
+                        },
                     }
                 }
             )
@@ -506,6 +551,9 @@ class TestSandboxConfig:
 
         assert merged["sandbox"]["enabled"] is True
         assert merged["sandbox"]["allowUnsandboxedCommands"] is False
+        assert merged["sandbox"]["failIfUnavailable"] is True
+        assert merged["sandbox"]["network"]["strictAllowlist"] is True
+        assert merged["sandbox"]["network"]["deniedDomains"] == []
         assert merged["sandbox"]["autoAllowBashIfSandboxed"] is True
         assert merged["sandbox"]["excludedCommands"] == ["docker"]
 
@@ -1142,6 +1190,93 @@ class TestOwnedSandboxKeysFollowThePolicy:
         assert result.matched, (result.missing, result.extra)
 
 
+class TestFixedNetworkPostureDiff:
+    """ADR 0010 decision 5, FR-006: fixed posture and denied hosts are owned,
+    so changes are drift."""
+
+    def test_a_relaxed_posture_is_drift(
+        self, gen: ClaudeGenerator, config: AppConfig, tmp_path: Path
+    ) -> None:
+        settings = json.loads(gen.generate([], config))
+        settings["sandbox"]["failIfUnavailable"] = False
+        settings["sandbox"]["network"]["strictAllowlist"] = False
+        target = tmp_path / "settings.json"
+        target.write_text(json.dumps(settings))
+
+        result = gen.diff([], target, config)
+
+        assert "sandbox.config:failIfUnavailable" in result.missing
+        assert "network.config:strictAllowlist" in result.missing
+        assert not result.matched
+
+    def test_missing_and_stale_denied_hosts_are_drift(
+        self, gen: ClaudeGenerator, config: AppConfig, tmp_path: Path
+    ) -> None:
+        rules = [
+            SecurityRule(Scope.NETWORK, Action.DENY, "evil.com", Source.SRT_NETWORK),
+        ]
+        settings = json.loads(gen.generate(rules, config))
+        settings["sandbox"]["network"]["deniedDomains"] = ["stale.example"]
+        target = tmp_path / "settings.json"
+        target.write_text(json.dumps(settings))
+
+        result = gen.diff(rules, target, config)
+
+        assert "network.denied:evil.com" in result.missing
+        assert "network.denied:stale.example" in result.extra
+
+
+class TestDroppedDeniedHostsAreWarned:
+    """Lossy goes fail-safe and is warned: hosts denied only by hand in
+    settings.json lose their deny on the next merge, which widens egress."""
+
+    def test_a_hand_denied_host_outside_the_policy_is_named(
+        self, gen: ClaudeGenerator, tmp_path: Path
+    ) -> None:
+        target = tmp_path / "settings.json"
+        target.write_text(
+            json.dumps(
+                {
+                    "sandbox": {
+                        "network": {"deniedDomains": ["tracker.example", "evil.com"]}
+                    }
+                }
+            )
+        )
+        config = AppConfig(claude_settings_path=target)
+        rules = [
+            SecurityRule(Scope.NETWORK, Action.DENY, "evil.com", Source.SRT_NETWORK),
+        ]
+
+        warnings = gen.compatibility_warnings(rules, config)
+
+        assert len(warnings) == 1
+        assert "tracker.example" in warnings[0]
+        assert "evil.com" not in warnings[0]
+        assert "deniedDomains" in warnings[0]
+
+    def test_denied_hosts_the_policy_keeps_are_not_warned(
+        self, gen: ClaudeGenerator, tmp_path: Path
+    ) -> None:
+        target = tmp_path / "settings.json"
+        target.write_text(
+            json.dumps({"sandbox": {"network": {"deniedDomains": ["evil.com"]}}})
+        )
+        config = AppConfig(claude_settings_path=target)
+        rules = [
+            SecurityRule(Scope.NETWORK, Action.DENY, "evil.com", Source.SRT_NETWORK),
+        ]
+
+        assert gen.compatibility_warnings(rules, config) == []
+
+    def test_a_missing_settings_file_is_not_warned(
+        self, gen: ClaudeGenerator, tmp_path: Path
+    ) -> None:
+        config = AppConfig(claude_settings_path=tmp_path / "settings.json")
+
+        assert gen.compatibility_warnings([], config) == []
+
+
 class TestMalformedSettingsSections:
     """A settings file twsrt cannot merge is one error line, not a traceback."""
 
@@ -1158,6 +1293,14 @@ class TestMalformedSettingsSections:
             (
                 {"sandbox": {"network": {"allowedDomains": None}}},
                 "sandbox.network.allowedDomains",
+            ),
+            (
+                {"sandbox": {"network": {"deniedDomains": "evil.com"}}},
+                "sandbox.network.deniedDomains",
+            ),
+            (
+                {"sandbox": {"network": {"deniedDomains": [["evil.com"]]}}},
+                "sandbox.network.deniedDomains",
             ),
             ({"sandbox": {"filesystem": True}}, "sandbox.filesystem"),
         ],
