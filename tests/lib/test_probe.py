@@ -11,7 +11,6 @@ from pathlib import Path
 
 import pytest
 
-from twsrt.lib.models import SrtResult
 from twsrt.lib.probe import (
     Expect,
     Probe,
@@ -24,15 +23,13 @@ from twsrt.lib.probe import (
     run_probe,
     scratch_root,
 )
-from twsrt.lib.sources import parse_srt_document
 
 SETTINGS = Path("/settings/.srt-settings.json")
 
 
-def _srt(filesystem: dict | None = None, network: dict | None = None) -> SrtResult:
-    return parse_srt_document(
-        {"filesystem": filesystem or {}, "network": network or {}}
-    )
+def _srt(filesystem: dict | None = None, network: dict | None = None) -> dict:
+    """An srt rendering: probes derive from the document srt reads (MD16)."""
+    return {"filesystem": filesystem or {}, "network": network or {}}
 
 
 def _by_kind(probes: list[Probe], kind: str) -> list[Probe]:
@@ -189,6 +186,57 @@ class TestDeriveReadDeny:
 
         [probe] = _by_kind(probes, "read-deny")
         assert probe.command == f"head -c 1 -- {ssh / 'config'}"
+
+    def test_directory_rule_skips_files_reopened_by_allow_read(
+        self, tmp_path: Path
+    ) -> None:
+        """read.default deny renders denyRead ~ with allowRead . (cwd below ~):
+        a witness inside the launch directory is readable by design."""
+        home = tmp_path
+        work = home / "a-project"
+        work.mkdir()
+        (work / "README").write_text("x")
+        (home / "b-other").mkdir()
+        (home / "b-other" / "notes").write_text("x")
+
+        probes = derive_probes(
+            _srt({"denyRead": ["~"], "allowRead": ["."]}), work, home, tmp_path / "s"
+        )
+
+        [probe] = _by_kind(probes, "read-deny")
+        assert probe.command == f"head -c 1 -- {home / 'b-other' / 'notes'}"
+
+    def test_rule_equal_to_an_allow_read_entry_is_skipped(self, tmp_path: Path) -> None:
+        """allowRead takes precedence over an equally specific denyRead in srt."""
+        (tmp_path / "x").write_text("x")
+
+        probes = derive_probes(
+            _srt({"denyRead": ["~"], "allowRead": ["."]}),
+            tmp_path,
+            tmp_path,
+            tmp_path / "s",
+        )
+
+        [probe] = _by_kind(probes, "read-deny")
+        assert probe.skip_reason is not None
+        assert "allowRead" in probe.skip_reason
+
+    def test_rule_inside_an_allow_read_entry_is_still_probed(
+        self, tmp_path: Path
+    ) -> None:
+        """A more specific denyRead stays denied inside an allowRead region."""
+        secret = tmp_path / "secrets.txt"
+        secret.write_text("x")
+
+        probes = derive_probes(
+            _srt({"denyRead": ["./secrets.txt"], "allowRead": ["."]}),
+            tmp_path,
+            tmp_path,
+            tmp_path / "s",
+        )
+
+        [probe] = _by_kind(probes, "read-deny")
+        assert probe.command == f"head -c 1 -- {secret}"
 
     def test_empty_directory_falls_back_to_listing(self, tmp_path: Path) -> None:
         (tmp_path / ".gnupg").mkdir()

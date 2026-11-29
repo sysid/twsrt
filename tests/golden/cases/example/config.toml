@@ -1,0 +1,39 @@
+# Migrated from config.toml by twsrt migrate.
+# Review it, then run twsrt with -c pointing here.
+schema_version = 2
+policy_output = "out/policy.json"
+default_profile = "default"
+
+[fragments.read-default]
+path = "policy/read-default.jsonc"
+
+[fragments.srt-base]
+path = "policy/srt-base.jsonc"
+
+[fragments.srt-work]
+path = "policy/srt-work.jsonc"
+
+[fragments.bash-base]
+path = "policy/bash-base.jsonc"
+
+[profiles.default]
+fragments = ["read-default", "srt-base", "bash-base"]
+
+[profiles.work]
+extends = ["default"]
+fragments = ["srt-work"]
+
+# Translations accepted for this fixture (U3).
+[fidelity.accept]
+copilot = ["path-glob-dropped:**/generated-lock", "path-relative-dropped:config/hooks", "host-port-widened:registry.example.com:8443", "local-binding-widened:network.localBinding"]
+codex = ["host-port-widened:registry.example.com:8443"]
+copilot-jetbrains = ["path-glob-dropped:**/generated-lock", "path-relative-dropped:config/hooks", "host-port-widened:registry.example.com:8443", "local-binding-widened:network.localBinding", "command-rules-missing:git push --force", "command-rules-missing:rm -rf", "command-rules-missing:sudo", "command-rules-missing:git commit", "command-rules-missing:git push"]
+
+[targets]
+srt_settings = "out/srt-settings.json"
+claude_settings = "targets/claude/settings.json"
+copilot_output = "targets/copilot/flags.txt"
+copilot_settings = "targets/copilot/settings.json"
+codex_config = "targets/codex/config.toml"
+codex_rules = "targets/codex/twsrt.rules"
+copilot_jetbrains_xml = ["targets/jetbrains/IntelliJIdea2026.2/options/github-copilot.xml"]

@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from tests.lib.policies import policy
 from twsrt.lib.agent import GENERATORS
 from twsrt.lib.models import AppConfig, DiffResult
 
@@ -29,13 +30,13 @@ class TestAgentGeneratorContract:
             codex_config_path=tmp_path / "config.toml",
         )
         for gen in GENERATORS.values():
-            result = gen.generate([], config)
+            result = gen.generate(policy(), config)
             assert isinstance(result, str)
 
     def test_compatibility_warnings_returns_strings(self) -> None:
         config = AppConfig()
         for gen in GENERATORS.values():
-            warnings = gen.compatibility_warnings([], config)
+            warnings = gen.compatibility_warnings(policy(), config)
             assert isinstance(warnings, list)
             assert all(isinstance(warning, str) for warning in warnings)
 
@@ -47,5 +48,5 @@ class TestAgentGeneratorContract:
                 codex_config_path=target,
                 codex_rules_path=tmp_path / "twsrt.rules",
             )
-            result = gen.diff([], target, config)
+            result = gen.diff(policy(), target, config)
             assert isinstance(result, DiffResult)

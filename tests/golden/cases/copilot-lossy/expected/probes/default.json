@@ -1,0 +1,222 @@
+[
+  {
+    "kind": "read-deny",
+    "rule": "**/.twsrt",
+    "command": "",
+    "expect": "DENY",
+    "control": true,
+    "artifact": null,
+    "skip_reason": "glob pattern: no concrete probe",
+    "section": "denyRead",
+    "proxy_verdict": false
+  },
+  {
+    "kind": "read-deny",
+    "rule": "relative-secret",
+    "command": "",
+    "expect": "DENY",
+    "control": true,
+    "artifact": null,
+    "skip_reason": "path not present on host",
+    "section": "denyRead",
+    "proxy_verdict": false
+  },
+  {
+    "kind": "read-deny",
+    "rule": "~/keys/*.pem",
+    "command": "",
+    "expect": "DENY",
+    "control": true,
+    "artifact": null,
+    "skip_reason": "glob pattern: no concrete probe",
+    "section": "denyRead",
+    "proxy_verdict": false
+  },
+  {
+    "kind": "write-deny",
+    "rule": "**/.twsrt",
+    "command": ": >> <ROOT>/.twsrt",
+    "expect": "DENY",
+    "control": true,
+    "artifact": "<ROOT>/.twsrt",
+    "skip_reason": null,
+    "section": "denyWrite",
+    "proxy_verdict": false
+  },
+  {
+    "kind": "write-deny",
+    "rule": "/**/*.lock",
+    "command": ": >> <ROOT>/probe.lock",
+    "expect": "DENY",
+    "control": true,
+    "artifact": "<ROOT>/probe.lock",
+    "skip_reason": null,
+    "section": "denyWrite",
+    "proxy_verdict": false
+  },
+  {
+    "kind": "write-deny",
+    "rule": "<ROOT>/config.toml",
+    "command": ": >> <ROOT>/config.toml",
+    "expect": "DENY",
+    "control": true,
+    "artifact": null,
+    "skip_reason": null,
+    "section": "denyWrite",
+    "proxy_verdict": false
+  },
+  {
+    "kind": "write-deny",
+    "rule": "<ROOT>/out/policy.json",
+    "command": ": >> <ROOT>/out/policy.json",
+    "expect": "DENY",
+    "control": true,
+    "artifact": null,
+    "skip_reason": null,
+    "section": "denyWrite",
+    "proxy_verdict": false
+  },
+  {
+    "kind": "write-deny",
+    "rule": "<ROOT>/out/srt-settings.json",
+    "command": ": >> <ROOT>/out/srt-settings.json",
+    "expect": "DENY",
+    "control": true,
+    "artifact": null,
+    "skip_reason": null,
+    "section": "denyWrite",
+    "proxy_verdict": false
+  },
+  {
+    "kind": "write-deny",
+    "rule": "<ROOT>/policy/bash-base.jsonc",
+    "command": ": >> <ROOT>/policy/bash-base.jsonc",
+    "expect": "DENY",
+    "control": true,
+    "artifact": null,
+    "skip_reason": null,
+    "section": "denyWrite",
+    "proxy_verdict": false
+  },
+  {
+    "kind": "write-deny",
+    "rule": "<ROOT>/policy/read-default.jsonc",
+    "command": ": >> <ROOT>/policy/read-default.jsonc",
+    "expect": "DENY",
+    "control": true,
+    "artifact": null,
+    "skip_reason": null,
+    "section": "denyWrite",
+    "proxy_verdict": false
+  },
+  {
+    "kind": "write-deny",
+    "rule": "<ROOT>/policy/srt-base.jsonc",
+    "command": ": >> <ROOT>/policy/srt-base.jsonc",
+    "expect": "DENY",
+    "control": true,
+    "artifact": null,
+    "skip_reason": null,
+    "section": "denyWrite",
+    "proxy_verdict": false
+  },
+  {
+    "kind": "write-deny",
+    "rule": "relative-secret",
+    "command": "",
+    "expect": "DENY",
+    "control": true,
+    "artifact": null,
+    "skip_reason": "path not present on host",
+    "section": "denyWrite",
+    "proxy_verdict": false
+  },
+  {
+    "kind": "write-deny",
+    "rule": "~/keys/*.pem",
+    "command": "",
+    "expect": "DENY",
+    "control": true,
+    "artifact": null,
+    "skip_reason": "pattern cannot be turned into a probe file",
+    "section": "denyWrite",
+    "proxy_verdict": false
+  },
+  {
+    "kind": "write-allow",
+    "rule": ".",
+    "command": ": >> <ROOT>/.twsrt-probe-<PID>",
+    "expect": "ALLOW",
+    "control": true,
+    "artifact": "<ROOT>/.twsrt-probe-<PID>",
+    "skip_reason": null,
+    "section": "allowWrite",
+    "proxy_verdict": false
+  },
+  {
+    "kind": "write-allow",
+    "rule": ".git",
+    "command": "",
+    "expect": "ALLOW",
+    "control": true,
+    "artifact": null,
+    "skip_reason": "path not present on host",
+    "section": "allowWrite",
+    "proxy_verdict": false
+  },
+  {
+    "kind": "write-allow",
+    "rule": "~/dev",
+    "command": "",
+    "expect": "ALLOW",
+    "control": true,
+    "artifact": null,
+    "skip_reason": "path not present on host",
+    "section": "allowWrite",
+    "proxy_verdict": false
+  },
+  {
+    "kind": "net-allow",
+    "rule": "*.example.org",
+    "command": "curl -sS -m 10 -o /dev/null -w '%{http_connect}' https://twsrt-probe.example.org/",
+    "expect": "ALLOW",
+    "control": false,
+    "artifact": null,
+    "skip_reason": null,
+    "section": "allowedDomains",
+    "proxy_verdict": true
+  },
+  {
+    "kind": "net-allow",
+    "rule": "api.example.com:443",
+    "command": "curl -sS -m 10 -o /dev/null -I https://api.example.com:443/",
+    "expect": "ALLOW",
+    "control": true,
+    "artifact": null,
+    "skip_reason": null,
+    "section": "allowedDomains",
+    "proxy_verdict": false
+  },
+  {
+    "kind": "net-deny",
+    "rule": "bad.example.org",
+    "command": "curl -sS -m 10 -o /dev/null -I https://bad.example.org/",
+    "expect": "DENY",
+    "control": true,
+    "artifact": null,
+    "skip_reason": null,
+    "section": "deniedDomains",
+    "proxy_verdict": false
+  },
+  {
+    "kind": "net-deny",
+    "rule": "example.com (not allowlisted)",
+    "command": "curl -sS -m 10 -o /dev/null -I https://example.com/",
+    "expect": "DENY",
+    "control": true,
+    "artifact": null,
+    "skip_reason": null,
+    "section": "allowedDomains",
+    "proxy_verdict": false
+  }
+]

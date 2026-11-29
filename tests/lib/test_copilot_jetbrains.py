@@ -7,7 +7,8 @@ import pytest
 
 from twsrt.lib.agent import GENERATORS
 from twsrt.lib.copilot_jetbrains import CopilotJetbrainsGenerator
-from twsrt.lib.models import Action, AppConfig, Scope, SecurityRule, Source
+from tests.lib.policies import policy
+from twsrt.lib.models import AppConfig
 
 # Shape of a live IntelliJ 2026.2 file (plugin 1.21.1), values sanitized.
 LIVE_XML = """<application>
@@ -37,14 +38,16 @@ def gen() -> CopilotJetbrainsGenerator:
     return CopilotJetbrainsGenerator()
 
 
-def _rules() -> list[SecurityRule]:
-    return [
-        SecurityRule(Scope.READ, Action.DENY, "/secrets", Source.SRT_FILESYSTEM),
-        SecurityRule(Scope.WRITE, Action.ALLOW, ".", Source.SRT_FILESYSTEM),
-        SecurityRule(Scope.WRITE, Action.ALLOW, "/scratch", Source.SRT_FILESYSTEM),
-        SecurityRule(Scope.NETWORK, Action.ALLOW, "github.com", Source.SRT_NETWORK),
-        SecurityRule(Scope.NETWORK, Action.DENY, "pastebin.com", Source.SRT_NETWORK),
-    ]
+def _rules():
+    return policy(
+        {
+            "filesystem": {
+                "read": {"deny": ["/secrets"]},
+                "write": {"allow": [".", "/scratch"]},
+            },
+            "network": {"allow": ["github.com"], "deny": ["pastebin.com"]},
+        }
+    )
 
 
 def _component(xml_text: str, name: str = "github-copilot") -> ET.Element:
@@ -178,7 +181,7 @@ class TestMerge:
         xml.write_text(LIVE_XML)
         config = AppConfig(copilot_jetbrains_xml_paths=[xml])
 
-        merged = gen.render_write_files([], config)[xml]
+        merged = gen.render_write_files(policy(), config)[xml]
 
         assert _component(merged).find("sandboxBlockedHosts") is None
 
@@ -277,10 +280,9 @@ class TestWarnings:
         """FR-035 plus the shared builder warnings (FR-040)."""
         config = AppConfig(copilot_jetbrains_xml_paths=[tmp_path / "x.xml"])
 
-        warnings = gen.compatibility_warnings([], config)
+        warnings = [f.message for f in gen.findings(policy(), config)]
 
         text = "\n".join(warnings)
         assert "URL" in text
         assert "LSP" in text
-        assert "environment" in text
         assert "in-process" in text

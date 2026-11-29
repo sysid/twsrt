@@ -139,8 +139,8 @@ const DIAGRAMS = {
     title: "One policy, compiled into every agent's native configuration",
     cols: 3, rows: 5, cellW: 266, cellH: 88, boxW: 220,
     nodes: [
-      { id: "frag", label: "Policy fragments", sub: "you edit", lines: ["`srt/*.jsonc`: paths, domains", "`bash/*.jsonc`: commands"], col: 0, row: 1.35 },
-      { id: "conf", label: "config.toml", sub: "you edit", lines: ["profiles: which fragments", "targets: which agents"], col: 0, row: 2.65 },
+      { id: "frag", label: "Policy fragments", sub: "you edit", lines: ["`policy/*.jsonc`: one schema", "paths, hosts, commands, secrets"], col: 0, row: 1.35 },
+      { id: "conf", label: "config.toml", sub: "you edit", lines: ["profiles: which fragments", "targets, accepted compromises"], col: 0, row: 2.65 },
       { id: "gen", label: "twsrt generate -w", sub: "compile + translate", col: 1, row: 2, kind: "accent", w: 170 },
       { id: "srt", label: "srt sandbox", lines: ["`~/.srt-settings.json`"], col: 2, row: 0 },
       { id: "claude", label: "Claude Code", lines: ["`~/.claude/settings.json`"], col: 2, row: 1 },
@@ -157,22 +157,22 @@ const DIAGRAMS = {
   },
   // Question: which stages turn fragments into files, and which files does each command show or write?
   compile: {
-    title: "Compile once per profile, then translate per agent",
-    cols: 5, rows: 2.45, cellW: 160, cellH: 120, boxW: 140,
+    title: "Compile once per profile, then translate per target",
+    cols: 5, rows: 3.5, cellW: 160, cellH: 120, boxW: 140,
     nodes: [
       { id: "frag", label: "Fragments", sub: "JSONC", col: 0, row: 0 },
       { id: "comp", label: "Compose", sub: "profile selects", col: 1, row: 0 },
-      { id: "canon", label: "Canonical docs", sub: "source of truth", col: 2, row: 0, kind: "accent" },
-      { id: "rules", label: "Normalized rules", sub: "parsed, in memory", col: 3, row: 0 },
-      { id: "gens", label: "Generators", sub: "one per agent", col: 4, row: 0 },
-      { id: "files", label: "Canonical files", lines: ["`srt-settings.json`", "`bash-rules.json`", "written by any `-w`", "inspect: `twsrt show`"], col: 2, row: 1.25, w: 168 },
-      { id: "agents", label: "Agent configs", lines: ["translated, lossy", "written by", "`generate <agent> -w`", "preview: omit `-w`"], col: 3.95, row: 1.25, w: 168 },
-      { id: "srt", label: "srt sandbox", sub: "reads its file", col: 0, row: 1.25, kind: "muted" },
+      { id: "canon", label: "Compiled policy", sub: "source of truth", col: 2, row: 0, kind: "accent" },
+      { id: "rules", label: "Policy model", sub: "typed, in memory", col: 3, row: 0 },
+      { id: "gens", label: "Generators", sub: "one per target", col: 4, row: 0 },
+      { id: "files", label: "policy.json", lines: ["vendor-neutral", "written by any `-w`", "inspect: `twsrt show`"], col: 2, row: 1.25, w: 168 },
+      { id: "agents", label: "Target configs", lines: ["srt, Claude, Codex, Copilot", "a finding per inexact rule", "`generate <target> -w`", "preview: omit `-w`"], col: 3.95, row: 1.25, w: 176 },
+      { id: "srt", label: "srt sandbox", sub: "reads its settings", col: 3.95, row: 2.6, kind: "muted" },
     ],
     edges: [
       { from: "frag", to: "comp" }, { from: "comp", to: "canon" }, { from: "canon", to: "rules" },
       { from: "rules", to: "gens" }, { from: "canon", to: "files" }, { from: "gens", to: "agents" },
-      { from: "files", to: "srt", dashed: true, label: "read at launch" },
+      { from: "agents", to: "srt", dashed: true, label: "read at launch" },
     ],
     legend: [
       { text: "compile and translate" },
@@ -239,11 +239,11 @@ const DIAGRAMS = {
     cols: 5, rows: 2.3, cellW: 160, cellH: 118, boxW: 140,
     nodes: [
       { id: "frag", label: "Fragments", sub: "+ config.toml", col: 0, row: 0 },
-      { id: "files", label: "Files on disk", sub: "canonical + agents", col: 2, row: 0 },
+      { id: "files", label: "Files on disk", sub: "policy + targets", col: 2, row: 0 },
       { id: "srt", label: "srt sandbox", sub: "kernel enforcement", col: 4, row: 0, kind: "muted" },
       { id: "doctor", label: "twsrt doctor", lines: ["valid, no dead weight?", "every profile", "exit 0 ok · 1 errors"], col: 0.05, row: 1.25, kind: "accent", w: 156 },
       { id: "diff", label: "twsrt diff", lines: ["files match fragments?", "one profile (`-p`)", "exit 0 · 1 drift · 2 missing"], col: 1.6, row: 1.25, kind: "accent", w: 176 },
-      { id: "test", label: "twsrt test", lines: ["srt enforces the file?", "one profile (`-p`)", "exit 0 · 1 fail · 2 setup"], col: 3.5, row: 1.25, kind: "accent", w: 168 },
+      { id: "test", label: "twsrt test", lines: ["srt enforces the profile?", "one profile (`-p`)", "exit 0 · 1 fail · 2 setup"], col: 3.5, row: 1.25, kind: "accent", w: 168 },
     ],
     edges: [
       { from: "frag", to: "files", label: "generate -w" },
@@ -251,7 +251,7 @@ const DIAGRAMS = {
       { from: "doctor", to: "frag", kind: "accent", dashed: true },
       { from: "diff", to: "frag", kind: "accent", dashed: true },
       { from: "diff", to: "files", kind: "accent", dashed: true },
-      { from: "test", to: "files", kind: "accent", dashed: true },
+      { from: "test", to: "frag", kind: "accent", dashed: true },
       { from: "test", to: "srt", kind: "accent", dashed: true },
     ],
     legend: [

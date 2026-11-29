@@ -1,0 +1,1 @@
+{ "deny": ["sudo"], "ask": ["git push"] }

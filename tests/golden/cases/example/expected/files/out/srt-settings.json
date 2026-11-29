@@ -1,0 +1,64 @@
+{
+  "enabled": true,
+  "filesystem": {
+    "denyRead": [
+      "~/cloud/credentials",
+      "~/secrets",
+      "~/vault/*.key"
+    ],
+    "denyWrite": [
+      "**/generated-lock",
+      "<ROOT>/config.toml",
+      "<ROOT>/out/policy.json",
+      "<ROOT>/out/srt-settings.json",
+      "<ROOT>/policy/bash-base.jsonc",
+      "<ROOT>/policy/read-default.jsonc",
+      "<ROOT>/policy/srt-base.jsonc",
+      "<ROOT>/policy/srt-work.jsonc",
+      "config/hooks",
+      "~/cloud/credentials",
+      "~/notes.txt",
+      "~/secrets",
+      "~/vault/*.key"
+    ],
+    "allowWrite": [
+      ".",
+      "build",
+      "~/dev",
+      "~/scratch"
+    ],
+    "allowRead": [
+      "~/secrets/public"
+    ]
+  },
+  "network": {
+    "allowedDomains": [
+      "*.github.com",
+      "github.com",
+      "pypi.org",
+      "registry.example.com:8443"
+    ],
+    "deniedDomains": [
+      "*.tracker.example",
+      "evil.example"
+    ],
+    "allowLocalBinding": true,
+    "allowUnixSockets": [
+      "~/run/agent.sock"
+    ],
+    "allowMachLookup": [
+      "com.example.helper"
+    ],
+    "httpProxyPort": 3128
+  },
+  "allowPty": true,
+  "enableWeakerNetworkIsolation": true,
+  "ignoreViolations": {
+    "*": [
+      "/usr/bin"
+    ],
+    "git push": [
+      "/usr/bin/nc"
+    ]
+  }
+}

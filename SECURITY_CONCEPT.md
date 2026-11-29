@@ -13,8 +13,8 @@ implements its own permission model and configuration format. Maintaining
 security rules per agent invites drift, human error and coverage gaps.
 
 twsrt compiles one policy, maintained as composable JSONC fragments and
-selected by a profile, into a canonical document and from it into every
-agent's native configuration
+selected by a profile, into one vendor-neutral compiled policy and from it into
+every target's native configuration
 ([pipeline](README.md#compile-then-translate)). Combined with
 Anthropic's Sandbox Runtime (SRT) and the agents' native sandboxes, this
 yields **defense in depth**: a kernel layer enforces invariants for every
@@ -22,8 +22,8 @@ spawned command, an application layer applies the same policy to every tool.
 Neither layer alone is sufficient (§4).
 
 **Key invariant.** The resolved profile is the complete policy input for one
-invocation. Fragments are never written by twsrt; compiled canonical JSON and
-the managed sections of agent targets are generated artifacts, never
+invocation. Fragments are never written by twsrt; the compiled policy and
+the managed sections of targets are generated artifacts, never
 hand-edited.
 
 ## 2. Threat Model
@@ -108,7 +108,7 @@ tool runs in the agent's own process, outside the sandbox (§7.2).
 
 **Exception: an agent run inside srt.** `srt -c '<agent>'` makes the agent process
 itself a sandboxed child, so its built-in tools are kernel-enforced too, against the
-canonical policy without translation loss. The agent's own permission layer then adds
+srt rendering of the policy. The agent's own permission layer then adds
 only command-level rules; srt still cannot tell `git push` from `ls`. The agent's
 native sandbox must stay off in this mode: on macOS a Seatbelt sandbox cannot be
 applied inside another one (`sandbox_apply: Operation not permitted`).
@@ -123,11 +123,16 @@ Every rule is declared once in a registered fragment and reaches every agent
 through the resolved profile: no duplication between agents and no hidden
 include mechanism inside fragments.
 
-| Security domain | Canonical source | Why separate |
+| Security domain | Policy section | Enforcement |
 |---|---|---|
-| Filesystem access (read/write deny, write allow) | SRT fragments | Kernel-enforced for spawned commands; agent permissions for built-in tools |
-| Network access (domain allowlist) | SRT fragments | Proxy-enforced for spawned commands; agent permissions for WebFetch |
-| Command restrictions (deny/ask) | Bash fragments | The kernel cannot tell `rm` from `git push` |
+| Filesystem access (read default, read/write deny and allow) | `filesystem` | Kernel-enforced for spawned commands; agent permissions for built-in tools |
+| Network access (host allowlist) | `network` | Proxy-enforced for spawned commands; agent permissions for WebFetch |
+| Command restrictions (deny/ask) | `commands` | Agent permissions only: the kernel cannot tell `rm` from `git push` |
+| Secrets in environment variables | `credentials` | Removed or masked per target ([§7.6](#76-credentials)) |
+
+All sections live in one schema; which layer enforces a rule is decided per target at
+translation time, not by splitting the policy into documents
+([ADR 0012](doc/adr/0012-compiled-policy-is-the-source-of-truth.md)).
 
 The compiler deliberately has **no precedence rule** such as "last fragment
 wins". For security policy, silently overriding a scalar can weaken the
@@ -148,14 +153,16 @@ When the system meets ambiguity it chooses the more restrictive option:
 | Ambiguity | Default | Rationale |
 |---|---|---|
 | A deny path does not exist at generation time | Claude: treated as a directory (adds the `/**` deny) | Blocks more rather than less |
-| Copilot has no "ask" tier | Ask maps to a `--deny-tool` flag, with a warning | Better to block than to run without the intended confirmation |
-| Codex cannot express read-only for globs | A `denyWrite` glob becomes `deny`, with a warning | Narrows instead of widening |
-| Codex `allow` rules mean "run unsandboxed" | Bash `allow` is not compiled for Codex | A translation must never widen the sandbox |
-| Unknown source kind or key, conflicting fragments | Abort before writing | No output beats a guessed one |
-| Disabled canonical sandbox (`enabled: false`) | Claude, Codex and Copilot native targets refuse to generate | No agent config without a sandbox |
-| `/~/…` or `..` path | Codex and Copilot native targets refuse to generate | The intended path cannot be known |
+| Copilot has no "ask" tier | Ask maps to a `--deny-tool` flag (`lossy-safe` finding) | Better to block than to run without the intended confirmation |
+| Codex cannot express read-only for globs | A write-deny glob becomes `deny` (`lossy-safe`) | Narrows instead of widening |
+| Codex `allow` rules mean "run unsandboxed" | `commands.allow` is not compiled for Codex | A translation must never widen the sandbox |
+| A target can only express a rule more loosely | `lossy-unsafe` finding: generation refused unless `[fidelity.accept]` records the decision | A widening is never silent |
+| A masked secret on a target without masking | Removed instead; where removal is impossible too, refused unless accepted | Never the real value |
+| Unknown key, conflicting fragments, missing `read.default` | Abort before writing | No output beats a guessed one |
+| A switch to turn the sandbox off | Does not exist in the schema; every target's sandbox posture is fixed | No agent config without a sandbox |
+| `/~/…`, `..` or `$` in a path | Compilation fails | The intended path cannot be known |
 
-### 3.4 Least privilege: `denyRead` implies `denyWrite`
+### 3.4 Least privilege: a read deny implies a write deny
 
 A path secret enough to hide is never meant to be rewritten: overwriting
 `authorized_keys`, `.git/hooks`, `.env` or the project's own `.twsrt`
@@ -167,9 +174,9 @@ same intent is expressed as `Read(...)` plus `Edit(...)` denies, since one
 `Edit` rule covers every file-editing tool. Why srt alone does not provide
 this: §7.4.
 
-**The policy protects itself.** Every compile adds `config.toml` and every
-`[sources]` path (each canonical output and every fragment, selected by the
-profile or not) to `denyWrite`. An agent able to edit a fragment loosens what
+**The policy protects itself.** Every compile adds `config.toml`, every
+fragment (selected by the profile or not), `policy_output` and the srt
+settings target to the write denies. An agent able to edit a fragment loosens what
 the next `generate -w` compiles; one able to edit `~/.srt-settings.json`
 loosens the next bare `srt` launch. No fragment can name these paths
 portably, so the compiler injects them: absolute (`~/…` under the home
@@ -183,7 +190,7 @@ are not included ([ADR 0008](doc/adr/0008-policy-files-are-write-denied.md)).
   produce identical output; rule sets are sorted, and no runtime state takes
   part in composition.
 - **Drift detection.** `twsrt diff` recompiles in memory and checks both the
-  canonical JSON and the agent targets on disk.
+  compiled policy and the targets on disk.
 - **Enforcement verification.** `twsrt test` probes the kernel sandbox for
   every effective rule ([sandbox probes](doc/REFERENCE.md#sandbox-probes)).
 - **Provenance-rich failure.** Composition conflicts name the profile, source
@@ -198,6 +205,17 @@ are not included ([ADR 0008](doc/adr/0008-policy-files-are-write-denied.md)).
 - **Secret-safe diagnostics.** `--verbose` never prints policy contents,
   environment values or credentials; probe stdout is never captured, except
   the three-digit proxy status of a wildcard-domain probe.
+
+### 3.6 Fidelity is explicit
+
+No target expresses every rule exactly, and the gaps differ per target. twsrt classifies every
+inexact translation (`approx`, `lossy-safe`, `lossy-unsafe`, `unsupported`) with a stable code
+([REFERENCE: Findings](doc/REFERENCE.md#findings)). A `lossy-unsafe` translation, one that is
+looser than the policy, refuses generation for that target until an entry in
+`[fidelity.accept]` accepts it: the configuration states every compromise, and `doctor`
+reports an acceptance that no longer matches anything. `unsupported` marks residual risk a
+target cannot address at all (in-process tools outside the OS sandbox, posture another config
+layer can deactivate); it is reported on every run and never refuses.
 
 ## 4. Why SRT and twsrt Together
 
@@ -468,3 +486,21 @@ derives a write probe for each.
   entries get no write protection on Linux.
 - Runtime-confirmed by Tom on 2026-10-03 with `srt -s`: inside `allowWrite`, a
   read-denied file was overwritten without a `denyWrite`.
+
+### 7.6 Credentials
+
+Declared secrets are removed or masked per target ([ADR 0011](doc/adr/0011-credentials.md));
+the limits are:
+
+| Limit | Consequence | Mitigation |
+|---|---|---|
+| Removal acts on the environment only | A secret also stored in a file (`~/.netrc`, a token cache) stays readable | Put such files in `filesystem.read.deny` |
+| Body read-back at inject hosts (U12) | With `mask`, srt substitutes the real value in request bodies too: an agent can post the placeholder to a host that stores content (Jira, Confluence) and read the real value back | Mask only read-only tokens at such hosts; prefer `deny` |
+| Confused deputy | The proxy injects the real value for any request to an inject host, whatever the agent sends | Keep inject hosts narrow (exact hosts, not wildcards); a wildcard overlapping an inject host is reported |
+| TLS termination | Terminated hosts are dialed directly, bypassing `HTTPS_PROXY`; without `tls-terminate` Claude terminates every allowed host, and srt refuses masking altogether (so twsrt requires `tls-terminate` for srt `mask`) | Select `tls-terminate` where supported; reported as findings |
+| Unproven substitution | srt and Copilot `mask` are experimental until verified on the corporate network (SC-005, SC-006) | `approx` finding on every run; `deny` is the default |
+| JetBrains | Cannot remove or mask variables | Each declared variable is `lossy-unsafe` and must be accepted |
+| Keychain and credential helpers | Secrets reachable through the OS keychain or git/gh helpers are outside `credentials` | Copilot `keychainAccess` is fixed off; srt and Claude rely on their own keychain posture |
+
+`twsrt test` proves removal and masking for srt without ever printing a value.
+

@@ -1,0 +1,21 @@
+// migrated from srt/work.jsonc
+{
+  "filesystem": {
+    "read": {
+      "deny": [
+        "~/work/private"
+      ]
+    },
+    "write": {
+      "allow": [
+        "~/work"
+      ]
+    }
+  },
+  "network": {
+    "allow": [
+      "*.work.example",
+      "work.example"
+    ]
+  }
+}

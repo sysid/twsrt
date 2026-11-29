@@ -1,0 +1,13 @@
+{
+  "filesystem": {
+    "denyRead": ["**/.twsrt", "~/keys/*.pem", "relative-secret"],
+    "denyWrite": ["/**/*.lock"],
+    "allowWrite": [".", ".git", "~/dev"]
+  },
+  "network": {
+    "allowedDomains": ["api.example.com:443", "*.example.org"],
+    "deniedDomains": ["bad.example.org"],
+    "allowLocalBinding": true,
+    "allowUnixSockets": ["~/run/docker.sock"]
+  }
+}

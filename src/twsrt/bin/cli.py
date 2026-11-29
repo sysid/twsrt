@@ -9,28 +9,24 @@ import os
 import shlex
 import subprocess
 import tempfile
-from dataclasses import replace
 from pathlib import Path
 
 import typer
 
-from twsrt.lib.models import (
-    AGENT_TARGET_KEYS,
-    AppConfig,
-    CompilationResult,
-)
+from twsrt.lib.compile import CompiledPolicy
+from twsrt.lib.models import AGENT_TARGET_KEYS, AppConfig
 
 __version__ = "4.0.1"
 
 app = typer.Typer(
     name="twsrt",
     help="Agent security configuration generator.\n\n"
-    "Two stages. (1) A profile's fragments compile into the canonical config "
-    "(the \\[sources] outputs, srt settings and bash rules): the single source "
-    "of truth, read by SRT and the input for every agent translation. "
-    "(2) Each agent's native config (Claude settings, Codex config/rules, "
-    "Copilot flags) is translated from it. Inspect stage 1 with `show`, "
-    "stage 2 with `generate <agent>`.",
+    "Two stages. (1) A profile's fragments compile into the policy: one "
+    "vendor-neutral document, the single source of truth. (2) Each target's "
+    "native config (srt settings, Claude settings, Codex config and rules, "
+    "Copilot settings and flags) is translated from it, with a finding for "
+    "every rule a target cannot express exactly. Inspect stage 1 with `show`, "
+    "stage 2 with `generate <target>`.",
     no_args_is_help=True,
 )
 log = logging.getLogger("twsrt")
@@ -148,142 +144,103 @@ def main(
 
 
 DEFAULT_CONFIG_TOML = """\
-# twsrt canonical-source registry and generation targets.
+# twsrt configuration (schema 2): policy fragments, profiles and targets.
 #
-# Human-maintained policy lives in the registered *.jsonc fragments. twsrt
-# resolves one profile, composes its fragments, and writes strict canonical JSON
-# plus agent-specific configuration. Relative paths below resolve from this file.
+# The policy lives in the registered *.jsonc fragments, one common schema for
+# every agent. twsrt resolves one profile, composes its fragments into the
+# compiled policy and translates it into each target's native configuration.
+# Relative paths below resolve from this file.
 
-# Required configuration schema. Unsupported versions fail instead of guessing.
-schema_version = 1
+schema_version = 2
 
-# Profile used by generate/diff when --profile is omitted.
+# Profile used by generate/diff/show/test when --profile is omitted.
 default_profile = "default"
 
+# The compiled policy, written on every `generate -w` (default: next to this file).
+# policy_output = "policy.json"
+
 
 # -----------------------------------------------------------------------------
-# Canonical source kinds
+# Fragments
 # -----------------------------------------------------------------------------
-# srt is required; bash is optional. Each kind has one generated strict-JSON
-# output and one or more named JSONC fragments. Output paths must be distinct
-# and must not be the same path as any input fragment.
-# `output` is optional and defaults to a file next to this config.toml.
+# Names are arbitrary profile-facing identifiers; paths must end in .jsonc.
 
-[sources.srt]
-# Compiled Sandbox Runtime configuration. This is generated; do not hand-edit it.
-# Default: srt-settings.json next to this file. srt itself reads only
-# ~/.srt-settings.json, and without it runs with no deny rules at all: launch
-# `srt -s <output>`, or set output = "~/.srt-settings.json".
-# output = "~/.srt-settings.json"
+[fragments.base]
+path = "policy/base.jsonc"
 
-[sources.srt.fragments.base]
-# Fragment names are arbitrary profile-facing identifiers.
-path = "srt/base.jsonc"
-
-# Additional SRT fragment example:
-# [sources.srt.fragments.work]
-# path = "srt/work.jsonc"
-
-# Optional agent command policy (allow/ask/deny Bash rules). Without it, no
-# command rules are generated. To enable, uncomment this table, its base
-# fragment and `bash = ["base"]` in [profiles.default]; the values shown are
-# the defaults.
-# [sources.bash]
-# # Compiled command-policy JSON consumed by the agent generators.
-# # Default: bash-rules.json next to this file.
-# # output = "bash-rules.json"
-#
-# [sources.bash.fragments.base]
-# path = "bash/base.jsonc"
-
-# Additional Bash fragment example:
-# [sources.bash.fragments.work]
-# path = "bash/work.jsonc"
+# [fragments.work]
+# path = "policy/work.jsonc"
 
 
 # -----------------------------------------------------------------------------
 # Profiles
 # -----------------------------------------------------------------------------
-# A resolved profile must select at least one fragment for every configured
-# source kind, and may name only configured kinds.
-# Parents resolve before children; repeated fragment names are deduplicated.
-# Inheritance adds compatible fragments—it does not override conflicting values.
+# Parents resolve before children; repeated fragments are deduplicated.
+# Inheritance adds compatible fragments, it never overrides conflicting values.
 
 [profiles.default]
-srt = ["base"]
-# bash = ["base"]
+fragments = ["base"]
 
-# Profile inheritance and additional selection example:
 # [profiles.work]
 # extends = ["default"]
-# srt = ["work"]
-# bash = ["work"]
-
-# Multiple-parent example; parent order is significant and stable:
-# [profiles.combined]
-# extends = ["default", "work"]
-# srt = []
-# bash = []
+# fragments = ["work"]
 
 
 # -----------------------------------------------------------------------------
-# Generated agent targets
+# Fidelity: translations a target cannot express without loosening the policy
 # -----------------------------------------------------------------------------
-# Agents are opt-in: an agent is configured only when its primary key is set.
-# `generate`/`diff` skip unconfigured agents with a note, whether named or
-# covered by `all`. With no agent configured, `generate -w` writes only the
-# canonical outputs above.
-# Uncomment a key to enable its agent; the values shown are sensible defaults.
-# Home-relative and absolute paths are supported. Relative paths resolve from
-# the directory containing config.toml.
+# generate refuses a target with an unaccepted lossy-unsafe finding and names
+# the entry that accepts it: "code:rule", or "code:*" for every rule.
+# [fidelity.accept]
+# copilot-jetbrains = ["command-rules-missing:*"]
+
+
+# -----------------------------------------------------------------------------
+# Credential features per target (default: deny; JetBrains: none)
+# -----------------------------------------------------------------------------
+# [credential_features]
+# srt = ["deny", "mask", "tls-terminate"]
+# copilot = ["deny", "mask"]
+
+
+# -----------------------------------------------------------------------------
+# Targets
+# -----------------------------------------------------------------------------
+# A target is configured only when its key is set; generate/diff skip the
+# others with a note. Home-relative and absolute paths are supported.
 
 [targets]
-# Claude Code: the file it reads. twsrt merges its own sections into it (ADR
-# 0010) and keeps hooks, plugins, model and every other key.
+# Sandbox Runtime settings. srt reads only ~/.srt-settings.json unless launched
+# with `srt -s <file>`.
+# srt_settings = "~/.srt-settings.json"
+
+# Claude Code: twsrt merges its own sections and keeps every other key.
 # claude_settings = "~/.claude/settings.json"
 
-# GitHub Copilot CLI native sandbox (ADR 0009): twsrt owns the keys sandbox,
-# allowedUrls and deniedUrls in this file and always writes enabled = true.
+# GitHub Copilot CLI native sandbox (ADR 0009).
 # copilot_settings = "~/.copilot/settings.json"
 
-# GitHub Copilot CLI flags file. Independent of copilot_settings; without
-# copilot_settings it also carries --allow-url/--deny-url (SRT-wrapper mode).
+# GitHub Copilot CLI flags file (--deny-tool, --secret-env-vars).
 # copilot_output = "copilot-flags.txt"
 
 # Copilot in JetBrains IDEs: one github-copilot.xml per product and version.
-# Add new IDE versions by hand. Files of a running IDE are skipped by -w.
 # copilot_jetbrains_xml = [
 #   "~/Library/Application Support/JetBrains/IntelliJIdea2026.2/options/github-copilot.xml",
 # ]
 
 # Codex user config; twsrt merges only its own permission profile into it.
 # codex_config = "~/.codex/config.toml"
-
-# Optional, requires codex_config: sandbox-escape escalation rules.
 # codex_rules = "~/.codex/rules/twsrt.rules"
-
 """
-DEFAULT_SRT_JSONC = """\
+DEFAULT_POLICY_JSONC = """\
 {
-  // Canonical Sandbox Runtime policy. Add more fragments in config.toml.
-  "enabled": true,
+  // The policy every target is translated from. Add fragments in config.toml.
   "filesystem": {
-    "allowWrite": [],
-    "denyWrite": [],
-    "denyRead": []
+    "read": { "default": "allow", "deny": [] },
+    "write": { "allow": ["."], "deny": [] }
   },
-  "network": {
-    "allowedDomains": [],
-    "deniedDomains": []
-  }
-}
-"""
-DEFAULT_BASH_JSONC = """\
-{
-  // Agent command policy.
-  "allow": [],
-  "ask": [],
-  "deny": []
+  "network": { "allow": [], "deny": [] },
+  "commands": { "deny": [], "ask": [] }
 }
 """
 
@@ -297,7 +254,7 @@ def config_command(
         help="Create a commented starter configuration before opening it.",
     ),
 ) -> None:
-    """Open the canonical configuration in $EDITOR."""
+    """Open the configuration in $EDITOR."""
     target: Path = ctx.obj["config_path"]
     if not target.exists():
         if not init:
@@ -305,14 +262,10 @@ def config_command(
             raise typer.Exit(2)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(DEFAULT_CONFIG_TOML)
-        starters = {
-            target.parent / "srt/base.jsonc": DEFAULT_SRT_JSONC,
-            target.parent / "bash/base.jsonc": DEFAULT_BASH_JSONC,
-        }
-        for path, content in starters.items():
-            if not path.exists():
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(content)
+        starter = target.parent / "policy/base.jsonc"
+        if not starter.exists():
+            starter.parent.mkdir(parents=True, exist_ok=True)
+            starter.write_text(DEFAULT_POLICY_JSONC)
 
     editor = _resolve_editor()
     try:
@@ -327,15 +280,14 @@ def config_command(
 @app.command()
 def edit(
     ctx: typer.Context,
-    kind: str = typer.Argument("all", help="Source kind to edit: srt, bash, or all"),
     profile: str | None = typer.Option(
-        None, "--profile", "-p", help="Canonical-source profile"
+        None, "--profile", "-p", help="Open only the fragments of this profile"
     ),
     dry_run: bool = typer.Option(
         False, "--dry-run", "-n", help="Name the fragments, open nothing"
     ),
 ) -> None:
-    """Open canonical-source fragments in $EDITOR.
+    """Open policy fragments in $EDITOR.
 
     Without --profile every registered fragment opens; with it, only the
     fragments that profile resolves to (inherited ones included).
@@ -344,41 +296,22 @@ def edit(
     Fragments are never compiled before opening, so one with a syntax error
     still opens -- that is exactly when you need an editor.
     """
-    from twsrt.lib.config import SOURCE_KINDS, load_config, source_kind_error
-    from twsrt.lib.profiles import resolve_profile
+    from twsrt.lib.config import load_config, resolve_profile
 
     config_path: Path = ctx.obj["config_path"]
     try:
         config = load_config(config_path)
         if profile is None:
-            fragments_by_kind = {
-                source_kind: list(source.fragments.values())
-                for source_kind, source in config.sources.items()
-            }
+            fragments = list(config.fragments.values())
         else:
-            fragments_by_kind = resolve_profile(config, profile).fragments
+            fragments = resolve_profile(config, profile)[1]
     except (OSError, ValueError) as exc:
         log.debug("Edit setup failed", exc_info=True)
         _error(str(exc))
         raise typer.Exit(1)
 
-    if kind in SOURCE_KINDS and kind not in config.sources:
-        _note(f"nothing to edit: {_unconfigured_kind(kind)}")
-        return
-    if kind != "all" and kind not in config.sources:
-        _error(source_kind_error(kind, config.sources))
-        raise typer.Exit(1)
-
-    # config.sources order, so srt precedes bash exactly as config.toml reads.
-    paths: list[Path] = []
-    for source_kind in config.sources:
-        if kind not in ("all", source_kind):
-            continue
-        for fragment in fragments_by_kind.get(source_kind, []):
-            if fragment.path not in paths:
-                paths.append(fragment.path)
-
-    log.debug("Editing profile %r kind=%s fragments=%d", profile, kind, len(paths))
+    paths = list(dict.fromkeys(fragment.path for fragment in fragments))
+    log.debug("Editing profile %r fragments=%d", profile, len(paths))
     for path in paths:
         try:
             absent = not path.exists()
@@ -413,19 +346,50 @@ def edit(
 
 
 @app.command()
+def migrate(
+    ctx: typer.Context,
+    out: Path = typer.Option(
+        ...,
+        "--out",
+        help="New or empty directory for the schema-2 config.toml and fragments",
+    ),
+) -> None:
+    """Convert a twsrt 4.x configuration (-c) into schema 2 under --out.
+
+    Writes one common-schema fragment per 4.x fragment (policy/<kind>-<name>.jsonc),
+    a read-default fragment and a config.toml with the same profiles and
+    targets. Nothing outside --out is touched. Lists on stderr every srt key
+    that became a vendor extension. Review the result, then run twsrt with
+    -c DIR/config.toml.
+    """
+    from twsrt.lib.migrate import migrate as convert
+
+    try:
+        result = convert(ctx.obj["config_path"], out)
+    except (OSError, ValueError) as exc:
+        log.debug("Migration failed", exc_info=True)
+        _error(str(exc))
+        raise typer.Exit(1)
+    for line in result.moved:
+        _note(f"moved into an extension: {line}")
+    for path in result.written:
+        _wrote(f"Wrote: {path}")
+    typer.echo(str(out / "config.toml"))
+
+
+@app.command()
 def profiles(ctx: typer.Context) -> None:
     """List the configured profiles and the fragments each one resolves to.
 
     `*` marks default_profile. Fragments a profile selects itself are shown
     plain, inherited ones dimmed. A profile that cannot be used on its own
-    (e.g. a mixin selecting no fragment for some source kind) is listed as
-    invalid instead of failing the whole listing.
+    (e.g. a mixin selecting no fragment) is listed as invalid instead of
+    failing the whole listing.
     """
     from rich.table import Table
     from rich.text import Text
 
-    from twsrt.lib.config import load_config
-    from twsrt.lib.profiles import resolve_profile
+    from twsrt.lib.config import load_config, resolve_profile
 
     try:
         config = load_config(ctx.obj["config_path"])
@@ -437,9 +401,7 @@ def profiles(ctx: typer.Context) -> None:
     table = Table(caption="* default profile", caption_justify="left")
     table.add_column("Profile", style="bold cyan", no_wrap=True)
     table.add_column("Extends", style="magenta")
-    # config.sources order, so srt precedes bash as in config.toml.
-    for kind in config.sources:
-        table.add_column(kind)
+    table.add_column("Fragments")
 
     for name in sorted(config.profiles):
         profile = config.profiles[name]
@@ -450,21 +412,17 @@ def profiles(ctx: typer.Context) -> None:
         )
         extends = ", ".join(profile.extends)
         try:
-            resolved = resolve_profile(config, name)
+            fragments = resolve_profile(config, name)[1]
         except ValueError as exc:
-            invalid = Text(f"invalid: {exc}", style="red")
-            table.add_row(label, extends, invalid, *[""] * (len(config.sources) - 1))
+            table.add_row(label, extends, Text(f"invalid: {exc}", style="red"))
             continue
-        cells = []
-        for kind in config.sources:
-            own = profile.selections.get(kind, [])
-            cell = Text()
-            for index, fragment in enumerate(resolved.fragments[kind]):
-                if index:
-                    cell.append(", ")
-                cell.append(fragment.name, style="" if fragment.name in own else "dim")
-            cells.append(cell)
-        table.add_row(label, extends, *cells)
+        cell = Text()
+        for index, fragment in enumerate(fragments):
+            if index:
+                cell.append(", ")
+            own = fragment.name in profile.fragments
+            cell.append(fragment.name, style="" if own else "dim")
+        table.add_row(label, extends, cell)
 
     _console().print(table)
 
@@ -574,25 +532,23 @@ def _print_findings(findings: list) -> None:
 
 
 def _report_stale_targets(config_path: Path, profile: str | None) -> None:
-    """After editing, say whether the generated targets still match the sources.
+    """After editing, say whether the compiled policy on disk is still current.
 
     A fragment that no longer compiles exits non-zero: you just broke the policy
     and should hear it now, not at the next agent launch. Drift only warns --
     it is the expected outcome of an edit.
     """
     try:
-        _, compiled = _compile(config_path, profile)
+        config, compiled = _compile(config_path, profile)
     except (OSError, ValueError) as exc:
         log.debug("Post-edit compile failed", exc_info=True)
         _error(str(exc))
         raise typer.Exit(1)
 
-    drifted = _canonical_drift(compiled)
-    if not drifted:
-        _success("canonical: no drift")
+    if not _policy_drift(config, compiled):
+        _success("policy: no drift")
         return
-    for kind in drifted:
-        _drift(f"{kind} canonical: drift")
+    _drift("policy: drift")
     _drift("run `twsrt generate -w` to apply fragment changes")
 
 
@@ -601,8 +557,8 @@ def generate(
     ctx: typer.Context,
     agent: str = typer.Argument(
         "all",
-        help="claude, copilot, codex, copilot-jetbrains, or all "
-        "(every agent set in \\[targets])",
+        help="srt, claude, copilot, codex, copilot-jetbrains, or all "
+        "(every target set in \\[targets])",
     ),
     write: bool = typer.Option(
         False,
@@ -622,79 +578,85 @@ def generate(
         help="Claude only: target ./.twsrt/<profile>/ in the current directory instead "
         "of the global paths. With -w, stdout is that directory",
     ),
+    show_findings: bool = typer.Option(
+        False,
+        "--findings",
+        help="List every translation finding, also with -w",
+    ),
 ) -> None:
-    """Compile the policy and translate it into agent configs.
+    """Compile the policy and translate it into each target's configuration.
 
-    Without -w (preview): print each agent's config to stdout, list on stderr
-    every file -w would write, and write nothing.
+    Without -w (preview): print each target's config to stdout and every
+    translation finding to stderr, list every file -w would write, and write
+    nothing.
 
     Both modes stage first. Staging builds in memory the exact files -w writes:
-    each agent's managed sections merged into its existing target file (your
-    hooks, MCP servers and other keys are kept). Staging only reads, so an
-    unparsable target fails the preview before -w would write anything.
+    each target's managed sections merged into its existing file (your hooks,
+    MCP servers and other keys are kept). A target that would loosen the
+    policy without an accept entry in \\[fidelity.accept] fails the run, and
+    nothing is written.
 
-    With -w: write those files, the canonical outputs (\\[sources] srt and bash
-    output) and the agent targets (\\[targets]). The canonical outputs are
-    rewritten whichever agent is named: `generate copilot -w` also rewrites the
-    srt settings, overwriting hand edits there.
-
-    Agent configs are translated from the canonical config; the agent argument
-    only picks which translations run. An agent without a \\[targets] key is
-    skipped with an Info note, whether named or covered by `all`. The preview
-    does not print the canonical outputs: use `twsrt show`.
+    With -w: write the compiled policy (policy_output) and the selected
+    targets, then print one finding summary line per target. srt is a target
+    like the agents: `generate claude -w` does not rewrite the srt settings.
 
     The profile decides which commands ask before they run; the agent's own
     launch flags decide who answers. twsrt never skips prompts for an agent.
 
-    --project: write into ./.twsrt/<profile>/ and add ./.twsrt to denyWrite.
-    Launch with `claude --setting-sources project,local --settings
-    DIR/claude-settings.json` or `srt -s DIR/srt-settings.json`, where DIR is
-    the directory -w prints. Refused while ./.twsrt is a symlink or holds policy
-    files of twsrt 3.x.
+    --project: write policy.json, srt-settings.json and claude-settings.json
+    into ./.twsrt/<profile>/ and add ./.twsrt to every write deny. Launch with
+    `claude --setting-sources project,local --settings DIR/claude-settings.json`
+    or `srt -s DIR/srt-settings.json`, where DIR is the directory -w prints.
+    Refused while ./.twsrt is a symlink or holds policy files of twsrt 3.x.
     """
     try:
         twsrt_dir = Path.cwd().resolve() / ".twsrt" if project else None
-        if twsrt_dir is not None:
-            agent = _project_agent(agent)
+        project_generators = _project_generators(agent) if project else None
         config, compiled = _compile(ctx.obj["config_path"], profile, twsrt_dir)
+        policy = compiled.policy
         if twsrt_dir is not None:
             # Not optional here: --project copies hooks from the global target.
             config.require_target("claude")
             _check_project_directory(twsrt_dir, compiled.profile_name)
-        generators = _select_generators(agent, config)
+        generators = project_generators or _select_generators(agent, config)
         log.debug(
-            "Generating agents=%s write=%s",
+            "Generating targets=%s write=%s",
             ",".join(generator.name for generator in generators),
             write,
         )
         rendered = {
-            generator.name: generator.generate(compiled.rules, config)
+            generator.name: generator.generate(policy, config)
             for generator in generators
         }
         # Staged in both modes: the preview hits every error -w would.
         if twsrt_dir is not None:
-            staged = _stage_project_claude(
-                rendered, config, twsrt_dir / compiled.profile_name
-            )
+            staged = _stage_project(rendered, config, compiled, twsrt_dir)
         else:
-            staged = _stage_agent_files(generators, rendered, compiled, config)
+            staged = _stage_targets(generators, config, policy)
     except (OSError, ValueError) as exc:
         log.debug("Generation failed", exc_info=True)
         _error(str(exc))
         raise typer.Exit(1)
 
     log.debug("Prepared generated artifacts: staged_targets=%d", len(staged))
-    _print_generator_warnings(generators, compiled, config)
+    refused = _report_findings(
+        generators, policy, config, full=show_findings or not write
+    )
+    _print_generator_warnings(generators, policy, config)
+    if refused:
+        count = sum(len(findings) for findings in refused.values())
+        _error(
+            f"{count} lossy-unsafe finding{'' if count == 1 else 's'} not "
+            "accepted; nothing written. Fix the policy, or accept them in "
+            "config.toml:"
+        )
+        typer.echo(_accept_suggestion(refused), err=True)
+        raise typer.Exit(1)
 
     if write and twsrt_dir is not None:
-        for document in compiled.documents.values():
-            _atomic_write(document.output_path, _serialize(document.document))
-            _wrote(f"Wrote canonical: {document.output_path}")
         for path, content in staged.items():
             _atomic_write(path, content)
             _wrote(f"Wrote: {path}")
-        # The files hold absolute paths and the user's hooks: never commit them.
-        _atomic_write(twsrt_dir / ".gitignore", "*\n")
         typer.echo(str(twsrt_dir / compiled.profile_name))
         return
 
@@ -708,10 +670,10 @@ def generate(
         )
         del staged[path]
 
+    policy_output = _policy_output(config)
     if write:
-        for document in compiled.documents.values():
-            _atomic_write(document.output_path, _serialize(document.document))
-            _wrote(f"Wrote canonical: {document.output_path}")
+        _atomic_write(policy_output, compiled.serialize())
+        _wrote(f"Wrote policy: {policy_output}")
         for path, content in staged.items():
             _atomic_write(path, content)
             _wrote(f"Wrote: {path}")
@@ -724,10 +686,11 @@ def generate(
             _info(f"--- {name} ---")
         typer.echo(output)
 
-    for document in compiled.documents.values():
-        _would_write(f"Would write canonical: {document.output_path}")
+    # Per-project mode writes its own policy.json, staged with the rest.
+    if twsrt_dir is None:
+        _would_write(f"Would write policy: {policy_output}")
     for path in staged:
-        _would_write(f"Would write agent target: {path}")
+        _would_write(f"Would write target: {path}")
     _note(
         "nothing written (preview only). "
         "Re-run with -w/--write to write the files above.",
@@ -738,48 +701,50 @@ def generate(
 @app.command()
 def show(
     ctx: typer.Context,
-    kind: str = typer.Argument("srt", help="Source kind to show: srt or bash"),
+    what: str = typer.Argument(
+        "policy", help="policy (the compiled policy) or srt (its srt rendering)"
+    ),
     profile: str | None = typer.Option(
-        None, "--profile", "-p", help="Canonical-source profile"
+        None, "--profile", "-p", help="Profile to compile"
     ),
 ) -> None:
-    """Print the compiled canonical document (e.g. ~/.srt-settings.json).
+    """Print the compiled policy, or its srt rendering (FR-075).
 
-    The canonical config is what SRT reads and the input for every agent
-    translation. Writes nothing. Prints exactly what `generate -w` would
-    write for the profile. The agent does not change canonical documents, so
-    it is not accepted here.
+    The compiled policy is the input for every target translation and exactly
+    what `generate -w` writes to policy_output. `show srt` prints the srt
+    settings for the profile, whether or not the srt target is configured.
+    Writes nothing.
     """
-    from twsrt.lib.config import SOURCE_KINDS, source_kind_error
+    from twsrt.lib.srt import SrtGenerator
 
+    if what not in ("policy", "srt"):
+        _error(f"Unknown document {what!r}; available: policy, srt")
+        raise typer.Exit(1)
     try:
-        _, compiled = _compile(ctx.obj["config_path"], profile)
+        config, compiled = _compile(ctx.obj["config_path"], profile)
     except (OSError, ValueError) as exc:
         log.debug("Show setup failed", exc_info=True)
         _error(str(exc))
         raise typer.Exit(1)
 
-    if kind in SOURCE_KINDS and kind not in compiled.documents:
-        _note(f"nothing to show: {_unconfigured_kind(kind)}")
-        return
-    if kind not in compiled.documents:
-        _error(source_kind_error(kind, compiled.documents))
-        raise typer.Exit(1)
-
-    typer.echo(_serialize(compiled.documents[kind].document), nl=False)
+    if what == "policy":
+        typer.echo(compiled.serialize(), nl=False)
+    else:
+        typer.echo(SrtGenerator().generate(compiled.policy, config))
 
 
 @app.command()
 def diff(
     ctx: typer.Context,
     agent: str = typer.Argument(
-        "all", help="Target agent: claude, copilot, codex, copilot-jetbrains, or all"
+        "all",
+        help="Target: srt, claude, copilot, codex, copilot-jetbrains, or all",
     ),
     profile: str | None = typer.Option(
-        None, "--profile", "-p", help="Canonical-source profile"
+        None, "--profile", "-p", help="Profile to compile"
     ),
 ) -> None:
-    """Compare compiled canonical and agent configuration with disk."""
+    """Compare the compiled policy and each target's configuration with disk."""
     try:
         config, compiled = _compile(ctx.obj["config_path"], profile)
         generators = _select_generators(agent, config)
@@ -789,22 +754,21 @@ def diff(
         raise typer.Exit(1)
 
     log.debug(
-        "Diffing agents=%s",
+        "Diffing targets=%s",
         ",".join(generator.name for generator in generators),
     )
-    drifted = _canonical_drift(compiled)
-    has_drift = bool(drifted)
+    has_drift = _policy_drift(config, compiled)
     agent_drift = False
-    for kind in compiled.documents:
-        if kind in drifted:
-            _drift(f"{kind} canonical: drift")
-        else:
-            _success(f"{kind} canonical: no drift")
+    if has_drift:
+        _drift("policy: drift")
+    else:
+        _success("policy: no drift")
 
+    policy = compiled.policy
     for generator in generators:
         target = config.require_target(generator.name)
         # copilot-jetbrains reports each missing file as drift (FR-030).
-        if generator.name != "copilot-jetbrains" and not target.exists():
+        if generator.name not in ("copilot-jetbrains", "srt") and not target.exists():
             _error(f"Target file not found for {generator.name}: {target}")
             raise typer.Exit(2)
         if (
@@ -815,7 +779,7 @@ def diff(
             _error(f"Target file not found for codex: {config.codex_rules_path}")
             raise typer.Exit(2)
         try:
-            result = generator.diff(compiled.rules, target, config)
+            result = generator.diff(policy, target, config)
         except ValueError as exc:
             log.debug("Diff for agent %s failed", generator.name, exc_info=True)
             _error(str(exc))
@@ -839,11 +803,11 @@ def diff(
             Text.assemble(
                 ("+ missing from target", "green"),
                 "   ",
-                ("- in target, not in sources", "red"),
+                ("- in target, not in the policy", "red"),
             ),
             soft_wrap=True,
         )
-    _print_generator_warnings(generators, compiled, config)
+    _print_generator_warnings(generators, policy, config)
 
     if has_drift:
         raise typer.Exit(1)
@@ -875,7 +839,7 @@ def _print_agent_drift(name: str, target: Path, result) -> None:
 def test_command(
     ctx: typer.Context,
     profile: str | None = typer.Option(
-        None, "--profile", "-p", help="Canonical-source profile"
+        None, "--profile", "-p", help="Profile to compile"
     ),
     keyword: str | None = typer.Option(
         None, "--keyword", "-k", help="Run only probes whose kind or rule contains this"
@@ -893,11 +857,18 @@ def test_command(
     denied_domains: bool = typer.Option(
         False, "--deniedDomains", help="Probe deniedDomains"
     ),
+    credentials: bool = typer.Option(
+        False,
+        "--credentials",
+        help="Probe credentials.envVars (removed or masked inside the sandbox)",
+    ),
 ) -> None:
-    """Prove the effective SRT settings are enforced by probing the sandbox.
+    """Prove the profile's srt rendering is enforced by probing the sandbox.
 
-    Section options (named after the .srt-settings.json keys) combine; without
-    any, every section is probed.
+    The srt settings are rendered in memory from the compiled policy, whether
+    or not the srt target is configured or written (FR-077). Section options
+    (named after the srt settings keys) combine; without any, every section is
+    probed.
     """
     from twsrt.lib.probe import (
         SECTIONS,
@@ -907,106 +878,113 @@ def test_command(
         run_probe,
         scratch_root,
     )
-    from twsrt.lib.sources import read_srt
+    from twsrt.lib.srt import SrtGenerator
 
-    try:
-        config, compiled = _compile(ctx.obj["config_path"], profile)
-        settings = config.srt_path
-        if not settings.exists():
-            raise FileNotFoundError(
-                f"SRT settings not found: {settings}. Run `twsrt generate -w` first."
-            )
-        srt = read_srt(settings)
-        if "srt" in _canonical_drift(compiled):
-            _warning(
-                f"srt canonical drift: probing the on-disk {settings}; "
-                "run `twsrt generate -w` to apply fragment changes"
-            )
-        else:
-            log.debug("settings %s match the compiled srt document", settings)
-        version = preflight(settings)
-    except (OSError, ValueError, ProbeError) as exc:
-        log.debug("Test setup failed", exc_info=True)
-        _error(str(exc))
-        raise typer.Exit(2)
+    with tempfile.TemporaryDirectory(prefix="twsrt-test-settings-") as settings_dir:
+        try:
+            config, compiled = _compile(ctx.obj["config_path"], profile)
+            rendering = SrtGenerator().render(compiled.policy, config).document
+            settings = Path(settings_dir) / "srt-settings.json"
+            settings.write_text(json.dumps(rendering, indent=2) + "\n")
+            srt = rendering
+            version = preflight(settings)
+        except (OSError, ValueError, ProbeError) as exc:
+            log.debug("Test setup failed", exc_info=True)
+            _error(str(exc))
+            raise typer.Exit(2)
 
-    cwd, home = Path.cwd(), Path.home()
-    with (
-        tempfile.TemporaryDirectory(
-            dir=scratch_root(srt, cwd, home), prefix=".twsrt-test-"
-        ) as scratch,
-        contextlib.ExitStack() as witness_dirs,
-    ):
-        log.debug("scratch dir %s (cwd %s, home %s)", scratch, cwd, home)
-        # Absolute and ~ deny globs need a witness below their own root; one
-        # temp dir per root, all removed when the run ends.
-        created: dict[Path, Path] = {}
+        cwd, home = Path.cwd(), Path.home()
+        with (
+            tempfile.TemporaryDirectory(
+                dir=scratch_root(srt, cwd, home), prefix=".twsrt-test-"
+            ) as scratch,
+            contextlib.ExitStack() as witness_dirs,
+        ):
+            log.debug("scratch dir %s (cwd %s, home %s)", scratch, cwd, home)
+            # Absolute and ~ deny globs need a witness below their own root; one
+            # temp dir per root, all removed when the run ends.
+            created: dict[Path, Path] = {}
 
-        def scratch_in(base: Path) -> Path:
-            if base not in created:
-                created[base] = Path(
-                    witness_dirs.enter_context(
-                        tempfile.TemporaryDirectory(dir=base, prefix=".twsrt-test-")
+            def scratch_in(base: Path) -> Path:
+                if base not in created:
+                    created[base] = Path(
+                        witness_dirs.enter_context(
+                            tempfile.TemporaryDirectory(dir=base, prefix=".twsrt-test-")
+                        )
+                    )
+                    log.debug("witness dir %s", created[base])
+                return created[base]
+
+            probes = derive_probes(srt, cwd, home, Path(scratch), scratch_in=scratch_in)
+            log.debug("derived %d probes", len(probes))
+            sections = {
+                section
+                for section, wanted in zip(
+                    SECTIONS,
+                    (
+                        deny_read,
+                        deny_write,
+                        allow_write,
+                        allowed_domains,
+                        denied_domains,
+                        credentials,
+                    ),
+                )
+                if wanted
+            }
+            if sections:
+                probes = [p for p in probes if p.section in sections]
+                log.debug("sections %s kept %d probes", sorted(sections), len(probes))
+            if keyword:
+                derived = len(probes)
+                probes = [p for p in probes if keyword in p.kind or keyword in p.rule]
+                log.debug(
+                    "keyword %r kept %d of %d probes", keyword, len(probes), derived
+                )
+            widths = _probe_widths(probes)
+            if not json_output:
+                _info(
+                    f"srt {version}, profile {compiled.profile_name}, "
+                    f"{len(probes)} probes"
+                )
+                typer.echo(
+                    _probe_row(
+                        "STATUS", "KIND", "RULE", "CTL", "SBX", "MS", "PROBE", widths
                     )
                 )
-                log.debug("witness dir %s", created[base])
-            return created[base]
-
-        probes = derive_probes(srt, cwd, home, Path(scratch), scratch_in=scratch_in)
-        log.debug("derived %d probes", len(probes))
-        sections = {
-            section
-            for section, wanted in zip(
-                SECTIONS,
-                (deny_read, deny_write, allow_write, allowed_domains, denied_domains),
-            )
-            if wanted
-        }
-        if sections:
-            probes = [p for p in probes if p.section in sections]
-            log.debug("sections %s kept %d probes", sorted(sections), len(probes))
-        if keyword:
-            derived = len(probes)
-            probes = [p for p in probes if keyword in p.kind or keyword in p.rule]
-            log.debug("keyword %r kept %d of %d probes", keyword, len(probes), derived)
-        widths = _probe_widths(probes)
-        if not json_output:
-            _info(f"srt {version}, settings {settings}, {len(probes)} probes")
-            typer.echo(
-                _probe_row(
-                    "STATUS", "KIND", "RULE", "CTL", "SBX", "MS", "PROBE", widths
+            results = []
+            for index, probe in enumerate(probes, start=1):
+                log.debug(
+                    "probe %d/%d %s %s expect=%s%s",
+                    index,
+                    len(probes),
+                    probe.kind,
+                    probe.rule,
+                    probe.expect.value,
+                    " (skipped)" if probe.skip_reason else "",
                 )
-            )
-        results = []
-        for index, probe in enumerate(probes, start=1):
-            log.debug(
-                "probe %d/%d %s %s expect=%s%s",
-                index,
-                len(probes),
-                probe.kind,
-                probe.rule,
-                probe.expect.value,
-                " (skipped)" if probe.skip_reason else "",
-            )
-            result = run_probe(probe, settings, timeout)
-            log.debug(
-                "verdict %s %s %s control=%s sandbox=%s %dms%s",
-                result.status.value,
-                probe.kind,
-                probe.rule,
-                result.control_exit,
-                result.sandbox_exit,
-                result.duration_ms,
-                f": {result.reason}" if result.reason else "",
-            )
-            results.append(result)
-            if not json_output:
-                _print_probe_result(result, widths)
+                result = run_probe(probe, settings, timeout)
+                log.debug(
+                    "verdict %s %s %s control=%s sandbox=%s %dms%s",
+                    result.status.value,
+                    probe.kind,
+                    probe.rule,
+                    result.control_exit,
+                    result.sandbox_exit,
+                    result.duration_ms,
+                    f": {result.reason}" if result.reason else "",
+                )
+                results.append(result)
+                if not json_output:
+                    _print_probe_result(result, widths)
 
     summary = _summarize(results)
     if json_output:
         typer.echo(
-            json.dumps(_probe_report(version, settings, summary, results), indent=2)
+            json.dumps(
+                _probe_report(version, compiled.profile_name, summary, results),
+                indent=2,
+            )
         )
     else:
         _print_probe_details(results)
@@ -1151,11 +1129,12 @@ def _probes_clean(summary: dict[str, int]) -> bool:
 
 
 def _probe_report(
-    version: str, settings: Path, summary: dict[str, int], results: list
+    version: str, profile: str, summary: dict[str, int], results: list
 ) -> dict:
+    # The settings file is a temporary rendering, gone when the report prints.
     return {
         "srt_version": version,
-        "settings": str(settings),
+        "profile": profile,
         "summary": summary,
         "results": [
             {
@@ -1181,60 +1160,45 @@ def _compile(
     config_path: Path,
     profile_name: str | None,
     twsrt_dir: Path | None = None,
-) -> tuple[AppConfig, CompilationResult]:
-    """Load, resolve and compile.
+) -> tuple[AppConfig, CompiledPolicy]:
+    """Load schema 2, resolve the profile and compile its fragments.
 
-    With twsrt_dir, canonical outputs move to its <profile> subdirectory, so
-    sessions with different profiles do not overwrite each other's policy.
+    With twsrt_dir (per-project mode), the directory joins every write deny:
+    an agent able to write there could loosen the policy of a later launch.
     """
-    from twsrt.lib.config import DEFAULT_OUTPUT_NAMES, load_config
-    from twsrt.lib.profiles import resolve_profile
-    from twsrt.lib.sources import compile_sources
+    from twsrt.lib.compile import compile_policy
+    from twsrt.lib.config import load_config, resolve_profile
+    from twsrt.lib.jsonc import load as load_jsonc
 
     config = load_config(config_path)
-    resolved = resolve_profile(config, profile_name)
-    extra_deny_write: list[str] = []
-    if twsrt_dir is not None:
-        for kind, source in list(config.sources.items()):
-            config.sources[kind] = replace(
-                source,
-                output_path=twsrt_dir / resolved.name / DEFAULT_OUTPUT_NAMES[kind],
-            )
-        # An agent able to write here could loosen the policy of a later launch.
-        extra_deny_write.append(str(twsrt_dir))
-    compiled = compile_sources(config, resolved, extra_deny_write)
-    log.debug(
-        "Compiled profile %r: fragments=%d documents=%d rules=%d",
-        resolved.name,
-        sum(len(fragments) for fragments in resolved.fragments.values()),
-        len(compiled.documents),
-        len(compiled.rules),
-    )
-    srt = compiled.srt_result
-    config.network_config = srt.network_config
-    config.filesystem_config = srt.filesystem_config
-    config.sandbox_config = srt.sandbox_config
+    name, fragments = resolve_profile(config, profile_name)
+    loaded = [(fragment, load_jsonc(fragment.path)) for fragment in fragments]
+    extra = [*config.policy_files, *([str(twsrt_dir)] if twsrt_dir else [])]
+    compiled = compile_policy(name, loaded, extra)
+    log.debug("Compiled profile %r: fragments=%d", name, len(fragments))
     return config, compiled
 
 
 def _select_generators(agent: str, config: AppConfig) -> list:
-    """The configured agents among those requested ("all" or one name).
+    """The configured targets among those requested ("all" or one name).
 
-    Agents are optional: an unconfigured one is skipped with an Info note,
-    whether named or covered by "all". An agent is configured by its [targets]
+    Targets are optional: an unconfigured one is skipped with an Info note,
+    whether named or covered by "all". A target is configured by its [targets]
     key alone, so preview, write and diff all see the same set: an unset key
     never falls back to a real path.
     """
     from twsrt.lib.agent import GENERATORS
 
     if agent != "all" and agent not in GENERATORS:
-        raise ValueError(f"Unknown agent {agent!r}. Available: {', '.join(GENERATORS)}")
+        raise ValueError(
+            f"Unknown target {agent!r}. Available: {', '.join(GENERATORS)}"
+        )
     requested = list(GENERATORS) if agent == "all" else [agent]
     configured = [name for name in requested if config.agent_target(name) is not None]
     if agent == "all" and not configured:
         _note(
-            "no agent targets set in [targets] of config.toml, so only the "
-            "canonical outputs are handled. To add an agent, set "
+            "no targets set in [targets] of config.toml, so only the compiled "
+            "policy is handled. To add a target, set srt_settings, "
             "claude_settings, copilot_settings, copilot_output, codex_config or "
             "copilot_jetbrains_xml."
         )
@@ -1248,42 +1212,10 @@ def _select_generators(agent: str, config: AppConfig) -> list:
     return [GENERATORS[name] for name in configured]
 
 
-def _unconfigured_kind(kind: str) -> str:
-    return (
-        f"source kind {kind!r} is not configured "
-        f"(add [sources.{kind}] to config.toml to enable it)"
-    )
-
-
-def _stage_agent_files(
-    generators: list,
-    rendered: dict[str, str],
-    compiled: CompilationResult,
-    config: AppConfig,
-) -> dict[Path, str]:
-    from twsrt.lib.claude import selective_merge
-    from twsrt.lib.codex import CodexGenerator
-    from twsrt.lib.copilot import CopilotGenerator
-    from twsrt.lib.copilot_jetbrains import CopilotJetbrainsGenerator
-
+def _stage_targets(generators: list, config: AppConfig, policy) -> dict[Path, str]:
     staged: dict[Path, str] = {}
     for generator in generators:
-        if generator.name == "claude":
-            target = config.require_target("claude")
-            document = selective_merge(target, json.loads(rendered[generator.name]))
-            staged[target] = json.dumps(document, indent=2) + "\n"
-        elif generator.name == "copilot":
-            assert isinstance(generator, CopilotGenerator)
-            if config.copilot_output_path is not None:
-                target = config.require_target("copilot")
-                staged[target] = generator.generate_flags(compiled.rules, config) + "\n"
-            staged.update(generator.render_settings(compiled.rules, config))
-        elif generator.name == "codex":
-            assert isinstance(generator, CodexGenerator)
-            staged.update(generator.render_write_files(compiled.rules, config))
-        elif generator.name == "copilot-jetbrains":
-            assert isinstance(generator, CopilotJetbrainsGenerator)
-            staged.update(generator.render_write_files(compiled.rules, config))
+        staged.update(generator.render_write_files(policy, config))
     return staged
 
 
@@ -1298,14 +1230,18 @@ def _locked_jetbrains_files(staged: dict[Path, str], config: AppConfig) -> list[
     ]
 
 
-def _project_agent(agent: str) -> str:
+def _project_generators(agent: str) -> list:
     """Project mode serves agents that take a settings file per launch."""
-    if agent in ("codex", "copilot", "copilot-jetbrains"):
+    from twsrt.lib.agent import GENERATORS
+
+    if agent not in ("all", "srt", "claude"):
         raise ValueError(
             f"agent {agent!r} is not supported with --project: only Claude "
             "(--settings) and srt (-s) read a per-launch settings file"
         )
-    return "claude" if agent == "all" else agent
+    # Both files are written either way: the Claude file is launched with the
+    # srt settings of the same profile, so both renderings' findings count.
+    return [GENERATORS["srt"], GENERATORS["claude"]]
 
 
 # Written directly into ./.twsrt by twsrt 3.x.
@@ -1341,19 +1277,23 @@ def _check_project_directory(twsrt_dir: Path, profile: str) -> None:
         )
 
 
-def _stage_project_claude(
-    rendered: dict[str, str], config: AppConfig, directory: Path
+def _stage_project(
+    rendered: dict[str, str],
+    config: AppConfig,
+    compiled: CompiledPolicy,
+    twsrt_dir: Path,
 ) -> dict[Path, str]:
-    """Merge the project policy onto the global Claude target.
+    """The per-project files: compiled policy, srt rendering and Claude settings.
 
-    The project file is launched with --setting-sources project,local, which
-    skips ~/.claude/settings.json, so hooks, plugins and model must be carried
+    The Claude file is launched with --setting-sources project,local, which
+    skips ~/.claude/settings.json, so hooks, plugins and model are carried
     over from the global target. Nothing global changes. The premise and its
     failure modes are recorded in
     doc/REFERENCE.md#claude-per-project-launch-premise.
     """
     from twsrt.lib.claude import selective_merge
 
+    directory = twsrt_dir / compiled.profile_name
     base = config.require_target("claude")
     if not base.exists():
         raise FileNotFoundError(
@@ -1361,27 +1301,125 @@ def _stage_project_claude(
             f"it. Run `twsrt generate claude -w` first."
         )
     document = selective_merge(base, json.loads(rendered["claude"]))
-    return {directory / "claude-settings.json": json.dumps(document, indent=2) + "\n"}
+    return {
+        # The files hold absolute paths and the user's hooks: never commit them.
+        twsrt_dir / ".gitignore": "*\n",
+        directory / "policy.json": compiled.serialize(),
+        directory / "srt-settings.json": rendered["srt"] + "\n",
+        directory / "claude-settings.json": json.dumps(document, indent=2) + "\n",
+    }
 
 
-def _print_generator_warnings(
-    generators: list, compiled: CompilationResult, config: AppConfig
-) -> None:
-    # Both Copilot generators share build_policy, hence its warnings: print once.
+def _print_generator_warnings(generators: list, policy, config: AppConfig) -> None:
+    """What a write would change in a target beyond the policy itself."""
     seen: set[str] = set()
     for generator in generators:
-        warnings = generator.compatibility_warnings(compiled.rules, config)
-        log.debug(
-            "Compatibility warnings agent=%s count=%d", generator.name, len(warnings)
-        )
-        for warning in warnings:
+        for warning in generator.compatibility_warnings(policy, config):
             if warning not in seen:
                 seen.add(warning)
                 _warning(warning)
 
 
-# Editors that take one tab per file. `vi` is deliberately absent: it is the
-# portable fallback and a genuine POSIX vi has no -p.
+_CLASS_STYLES = {
+    "approx": "yellow",
+    "lossy-safe": "yellow",
+    "lossy-unsafe": "bold red",
+    "unsupported": "cyan",
+}
+
+
+def _report_findings(
+    generators: list, policy, config: AppConfig, full: bool
+) -> dict[str, list]:
+    """Print translation findings (FR-017); return the refused ones per target
+    (FR-012).
+
+    full: every finding grouped by target (preview, --findings); otherwise one
+    summary line per target, followed by its refused findings, which are
+    always listed.
+    """
+    from rich.console import Console
+    from rich.text import Text
+
+    from twsrt.lib.fidelity import partition
+
+    console = Console(
+        stderr=True, color_system=None if "NO_COLOR" in os.environ else "auto"
+    )
+    refused_by_target: dict[str, list] = {}
+    for generator in generators:
+        findings = generator.findings(policy, config)
+        refused, accepted, _ = partition(findings, config.accept)
+        if refused:
+            refused_by_target[generator.name] = refused
+        if full:
+            if findings:
+                console.print(Text(f"{generator.name}:", style="bold"), soft_wrap=True)
+            listed = findings
+        else:
+            counts: dict[str, int] = {}
+            for finding in findings:
+                label = finding.fidelity.value
+                if finding in accepted:
+                    label = "accepted lossy-unsafe"
+                counts[label] = counts.get(label, 0) + 1
+            summary = ", ".join(f"{n} {label}" for label, n in counts.items())
+            console.print(
+                Text(f"{generator.name}: {summary or 'exact'}"), soft_wrap=True
+            )
+            listed = refused
+        labels = [
+            finding.fidelity.value + (" (accepted)" if finding in accepted else "")
+            for finding in listed
+        ]
+        # Widths from this target's own rows keep the rule column aligned.
+        label_width = max((len(label) for label in labels), default=0) + 2
+        code_width = max((len(finding.code) for finding in listed), default=0) + 2
+        for finding, label in zip(listed, labels):
+            line = Text("  ")
+            line.append(
+                f"{label:<{label_width}}", style=_CLASS_STYLES[finding.fidelity.value]
+            )
+            line.append(f"{finding.code:<{code_width}}", style="dim")
+            line.append(f"{finding.rule}: {finding.message}")
+            console.print(line, soft_wrap=True)
+    return refused_by_target
+
+
+def _accept_suggestion(refused_by_target: dict[str, list]) -> str:
+    """The `[fidelity.accept]` block that would accept every refused finding.
+
+    A code refused for one rule is suggested as `code:rule`; one refused for
+    several rules as `code:*`, which keeps a refusal of 125 rules readable but
+    also accepts that code's future rules, so the block says so.
+    """
+    lines = ["[fidelity.accept]"]
+    code_wide = False
+    for target, refused in refused_by_target.items():
+        rules: dict[str, set[str]] = {}
+        for finding in refused:
+            rules.setdefault(finding.code, set()).add(finding.rule)
+        entries = [
+            (f'"{code}:{next(iter(names))}"', "")
+            if len(names) == 1
+            else (f'"{code}:*"', f"  # {len(names)} rules")
+            for code, names in rules.items()
+        ]
+        code_wide = code_wide or any(comment for _, comment in entries)
+        if len(entries) == 1 and not entries[0][1]:
+            lines.append(f"{target} = [{entries[0][0]}]")
+        else:
+            lines.append(f"{target} = [")
+            lines += [f"  {entry},{comment}" for entry, comment in entries]
+            lines.append("]")
+    if code_wide:
+        lines.append(
+            "# code:* also accepts future findings of that code; list the rules "
+            "one by one to decide each"
+        )
+    return "\n".join(lines)
+
+
 _TAB_PER_FILE_EDITORS = frozenset({"vim", "nvim", "gvim", "mvim"})
 
 
@@ -1407,19 +1445,14 @@ def _resolve_editor() -> list[str]:
     return shlex.split(os.environ.get("EDITOR") or "vi")
 
 
-def _serialize(document: dict) -> str:
-    from twsrt.lib.sources import serialize_document
+def _policy_output(config: AppConfig) -> Path:
+    assert config.policy_output_path is not None  # always set by the loader
+    return config.policy_output_path
 
-    return serialize_document(document)
 
-
-def _canonical_drift(compiled: CompilationResult) -> list[str]:
-    """Source kinds whose compiled document no longer matches its output file."""
-    return [
-        kind
-        for kind, document in compiled.documents.items()
-        if _read_json_object(document.output_path) != document.document
-    ]
+def _policy_drift(config: AppConfig, compiled: CompiledPolicy) -> bool:
+    """Whether the compiled policy on disk differs from the fresh compile."""
+    return _read_json_object(_policy_output(config)) != json.loads(compiled.serialize())
 
 
 def _read_json_object(path: Path) -> dict | None:

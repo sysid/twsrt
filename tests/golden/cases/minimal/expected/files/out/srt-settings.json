@@ -1,0 +1,20 @@
+{
+  "enabled": true,
+  "filesystem": {
+    "denyRead": [],
+    "denyWrite": [
+      "<ROOT>/config.toml",
+      "<ROOT>/out/policy.json",
+      "<ROOT>/out/srt-settings.json",
+      "<ROOT>/policy/read-default.jsonc",
+      "<ROOT>/policy/srt-base.jsonc"
+    ],
+    "allowWrite": [
+      "."
+    ]
+  },
+  "network": {
+    "allowedDomains": [],
+    "deniedDomains": []
+  }
+}

@@ -1,0 +1,30 @@
+schema_version = 1
+default_profile = "default"
+
+[sources.srt]
+output = "out/srt-settings.json"
+[sources.srt.fragments.base]
+path = "srt/base.jsonc"
+[sources.srt.fragments.work]
+path = "srt/work.jsonc"
+
+[sources.bash]
+output = "out/bash-rules.json"
+[sources.bash.fragments.base]
+path = "bash/base.jsonc"
+
+[profiles.default]
+srt = ["base"]
+bash = ["base"]
+
+[profiles.work]
+extends = ["default"]
+srt = ["work"]
+
+[targets]
+claude_settings = "targets/claude/settings.json"
+codex_config = "targets/codex/config.toml"
+codex_rules = "targets/codex/twsrt.rules"
+copilot_settings = "targets/copilot/settings.json"
+copilot_output = "targets/copilot/flags.txt"
+copilot_jetbrains_xml = ["targets/jetbrains/IntelliJIdea2026.2/options/github-copilot.xml"]

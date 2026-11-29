@@ -1,0 +1,8 @@
+// 4.x reads everything it does not deny
+{
+  "filesystem": {
+    "read": {
+      "default": "allow"
+    }
+  }
+}

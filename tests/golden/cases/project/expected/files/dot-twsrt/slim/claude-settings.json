@@ -1,0 +1,59 @@
+{
+  "model": "opus",
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo done"
+          }
+        ]
+      }
+    ]
+  },
+  "permissions": {
+    "deny": [
+      "Read(~/secrets)",
+      "Read(~/secrets/**)",
+      "Edit(~/secrets)",
+      "Edit(~/secrets/**)",
+      "Edit(/<ROOT>/.twsrt)",
+      "Edit(/<ROOT>/config.toml)",
+      "Edit(/<ROOT>/out/policy.json)",
+      "Edit(/<ROOT>/out/srt-settings.json)",
+      "Edit(/<ROOT>/policy/bash-base.jsonc)",
+      "Edit(/<ROOT>/policy/read-default.jsonc)",
+      "Edit(/<ROOT>/policy/srt-base.jsonc)",
+      "Edit(/<ROOT>/policy/srt-cloud.jsonc)",
+      "Bash(sudo)",
+      "Bash(sudo *)"
+    ],
+    "ask": [
+      "Bash(git push)",
+      "Bash(git push *)"
+    ],
+    "allow": [
+      "Edit(.)",
+      "Edit(./**)",
+      "WebFetch(domain:github.com)"
+    ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "allowUnsandboxedCommands": false,
+    "failIfUnavailable": true,
+    "network": {
+      "strictAllowlist": true,
+      "allowedDomains": [
+        "github.com"
+      ],
+      "deniedDomains": []
+    },
+    "filesystem": {
+      "denyRead": [],
+      "denyWrite": [],
+      "allowWrite": []
+    }
+  }
+}

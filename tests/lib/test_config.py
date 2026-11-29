@@ -1,603 +1,201 @@
-"""Tests for TOML configuration loading."""
+"""Schema-2 configuration: fragments, profiles, fidelity, credential features, targets.
+
+FR-070 (fragments by name, profiles select them), FR-071 (v1 or [sources] fails
+naming `twsrt migrate`), FR-100–FR-102 and FR-133 (credential features),
+FR-037 (policy files), FR-077 (srt_settings target).
+"""
 
 from pathlib import Path
 
 import pytest
 
-from twsrt.lib.config import load_config
-from twsrt.lib.models import AppConfig
+from twsrt.lib.config import load_config, resolve_profile
+from twsrt.lib.fidelity import AcceptList
 
-
-def base_config(extra: str = "") -> str:
-    return f"""schema_version = 1
+FULL = """\
+schema_version = 2
 default_profile = "default"
+policy_output = "out/policy.json"
 
-[sources.srt]
-output = "~/.srt-settings.json"
-[sources.srt.fragments.base]
-path = "srt/base.jsonc"
-
-[sources.bash]
-output = "bash-rules.json"
-[sources.bash.fragments.base]
-path = "bash/base.jsonc"
+[fragments.base]
+path = "policy/base.jsonc"
+[fragments.work]
+path = "policy/work.jsonc"
 
 [profiles.default]
-srt = ["base"]
-bash = ["base"]
+fragments = ["base"]
 
-{extra}
+[profiles.work]
+extends = ["default"]
+fragments = ["work"]
+
+[fidelity.accept]
+copilot = ["path-glob-dropped:**/.twsrt"]
+copilot-jetbrains = ["credential-visible:*"]
+
+[credential_features]
+srt = ["deny", "mask", "tls-terminate"]
+copilot = ["deny", "mask"]
+
+[targets]
+srt_settings = "out/srt-settings.json"
+claude_settings = "claude/settings.json"
+copilot_settings = "copilot/settings.json"
 """
 
 
-class TestLoadConfig:
-    def test_load_valid_toml(self, config_toml_file: Path) -> None:
-        config = load_config(config_toml_file)
-        assert isinstance(config, AppConfig)
-        assert set(config.sources) == {"srt", "bash"}
+def write(tmp_path: Path, text: str) -> Path:
+    config = tmp_path / "config.toml"
+    config.write_text(text)
+    return config
 
-    def test_missing_toml_fails_explicitly(self, tmp_path: Path) -> None:
-        with pytest.raises(FileNotFoundError, match="Config file not found"):
-            load_config(tmp_path / "nonexistent.toml")
 
-    def test_invalid_toml_raises_error(self, tmp_path: Path) -> None:
-        bad = tmp_path / "bad.toml"
-        bad.write_text("this is not [valid toml !!!")
-        with pytest.raises(ValueError, match="Invalid"):
-            load_config(bad)
+class TestLoad:
+    def test_a_full_configuration_loads(self, tmp_path: Path) -> None:
+        config = load_config(write(tmp_path, FULL))
 
-    def test_tilde_and_relative_path_expansion(self, tmp_twsrt_dir: Path) -> None:
-        path = tmp_twsrt_dir / "config.toml"
-        path.write_text(base_config())
+        assert sorted(config.fragments) == ["base", "work"]
+        assert config.fragments["base"].path == tmp_path / "policy/base.jsonc"
+        assert config.profiles["work"].extends == ["default"]
+        assert config.profiles["work"].fragments == ["work"]
+        assert config.default_profile == "default"
+        assert config.policy_output_path == tmp_path / "out/policy.json"
+        assert config.srt_settings_path == tmp_path / "out/srt-settings.json"
+        assert config.claude_settings_path == tmp_path / "claude/settings.json"
+        assert isinstance(config.accept, AcceptList)
+        assert config.accept.entries["copilot"] == (("path-glob-dropped", "**/.twsrt"),)
 
-        config = load_config(path)
+    def test_credential_features_default_per_target(self, tmp_path: Path) -> None:
+        config = load_config(write(tmp_path, FULL))
 
-        assert "~" not in str(config.sources["srt"].output_path)
-        assert config.sources["bash"].output_path == tmp_twsrt_dir / "bash-rules.json"
+        assert config.credential_features == {
+            "srt": frozenset({"deny", "mask", "tls-terminate"}),
+            "claude": frozenset({"deny"}),
+            "codex": frozenset({"deny"}),
+            "copilot": frozenset({"deny", "mask"}),
+            "copilot-jetbrains": frozenset(),
+        }
 
-    def test_omitted_outputs_default_to_the_config_directory(
-        self, tmp_twsrt_dir: Path
+    def test_policy_output_defaults_next_to_config(self, tmp_path: Path) -> None:
+        text = FULL.replace('policy_output = "out/policy.json"\n', "")
+        config = load_config(write(tmp_path, text))
+
+        assert config.policy_output_path == tmp_path / "policy.json"
+
+    def test_srt_is_unconfigured_without_srt_settings(self, tmp_path: Path) -> None:
+        text = FULL.replace('srt_settings = "out/srt-settings.json"\n', "")
+        assert load_config(write(tmp_path, text)).srt_settings_path is None
+
+    def test_policy_files_cover_config_fragments_and_canonical_outputs(
+        self, tmp_path: Path
     ) -> None:
-        path = tmp_twsrt_dir / "config.toml"
-        path.write_text(
-            base_config()
-            .replace('output = "~/.srt-settings.json"\n', "")
-            .replace('output = "bash-rules.json"\n', "")
-        )
+        """FR-037: write-denied in every target, so an agent cannot loosen them."""
+        config = load_config(write(tmp_path, FULL))
 
-        config = load_config(path)
-
-        assert config.sources["srt"].output_path == tmp_twsrt_dir / "srt-settings.json"
-        assert config.sources["bash"].output_path == tmp_twsrt_dir / "bash-rules.json"
-        assert config.srt_path == tmp_twsrt_dir / "srt-settings.json"
-
-    def test_an_explicit_output_overrides_the_default(
-        self, tmp_twsrt_dir: Path
-    ) -> None:
-        path = tmp_twsrt_dir / "config.toml"
-        path.write_text(base_config())
-
-        config = load_config(path)
-
-        assert config.sources["srt"].output_path == Path.home() / ".srt-settings.json"
-
-    def test_policy_files_are_config_and_every_sources_path_as_absolute_paths(
-        self, tmp_twsrt_dir: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Relative entries would anchor at srt's launch cwd, not the config."""
-        (tmp_twsrt_dir / "config.toml").write_text(base_config())
-        monkeypatch.chdir(tmp_twsrt_dir)
-
-        config = load_config(Path("config.toml"))
-
-        assert config.policy_files == [
-            str(tmp_twsrt_dir / "config.toml"),
-            "~/.srt-settings.json",
-            str(tmp_twsrt_dir / "srt/base.jsonc"),
-            str(tmp_twsrt_dir / "bash-rules.json"),
-            str(tmp_twsrt_dir / "bash/base.jsonc"),
-        ]
-
-    def test_policy_files_under_home_are_spelled_with_tilde(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Generated files stay readable and match hand-written ~ entries."""
-        home = tmp_path / "home"
-        twsrt_dir = home / ".config" / "twsrt"
-        twsrt_dir.mkdir(parents=True)
-        (twsrt_dir / "config.toml").write_text(base_config())
-        monkeypatch.setenv("HOME", str(home))
-
-        config = load_config(twsrt_dir / "config.toml")
-
-        assert config.policy_files == [
-            "~/.config/twsrt/config.toml",
-            "~/.srt-settings.json",
-            "~/.config/twsrt/srt/base.jsonc",
-            "~/.config/twsrt/bash-rules.json",
-            "~/.config/twsrt/bash/base.jsonc",
-        ]
-
-    def test_policy_files_behind_a_symlink_carry_their_real_path_too(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """srt keeps a symlink spelling whose target leaves its tree (stow),
-        while Seatbelt matches the real path: the deny must name both."""
-        home = tmp_path / "home"
-        real = home / "dotfiles" / "twsrt"
-        real.mkdir(parents=True)
-        (real / "config.toml").write_text(base_config())
-        link = home / ".config" / "twsrt"
-        link.parent.mkdir()
-        link.symlink_to(real)
-        monkeypatch.setenv("HOME", str(home))
-
-        config = load_config(link / "config.toml")
-
-        assert "~/.config/twsrt/config.toml" in config.policy_files
-        assert "~/dotfiles/twsrt/config.toml" in config.policy_files
-        assert "~/.config/twsrt/srt/base.jsonc" in config.policy_files
-        assert "~/dotfiles/twsrt/srt/base.jsonc" in config.policy_files
-
-    def test_no_targets_table_means_no_agent_is_configured(
-        self, tmp_twsrt_dir: Path
-    ) -> None:
-        """An absent key never falls back to a real path under ~."""
-        path = tmp_twsrt_dir / "config.toml"
-        path.write_text(base_config())
-
-        config = load_config(path)
-
-        assert config.agent_target("claude") is None
-        assert config.agent_target("copilot") is None
-        assert config.agent_target("codex") is None
-        assert config.codex_rules_path is None
-
-    def test_each_primary_target_key_configures_its_agent(
-        self, tmp_twsrt_dir: Path, tmp_path: Path
-    ) -> None:
-        path = tmp_twsrt_dir / "config.toml"
-        path.write_text(
-            base_config(
-                "[targets]\n"
-                f'claude_settings = "{tmp_path / "settings.json"}"\n'
-                f'copilot_output = "{tmp_path / "copilot-flags.txt"}"\n'
-                f'codex_config = "{tmp_path / "config.toml"}"\n'
-            )
-        )
-
-        config = load_config(path)
-
-        assert config.agent_target("claude") == tmp_path / "settings.json"
-        assert config.agent_target("copilot") == tmp_path / "copilot-flags.txt"
-        assert config.agent_target("codex") == tmp_path / "config.toml"
-
-    def test_copilot_settings_alone_configures_copilot(
-        self, tmp_twsrt_dir: Path, tmp_path: Path
-    ) -> None:
-        """The native-sandbox target works without the flags file (FR-026)."""
-        path = tmp_twsrt_dir / "config.toml"
-        path.write_text(
-            base_config(
-                f'[targets]\ncopilot_settings = "{tmp_path / "settings.json"}"\n'
-            )
-        )
-
-        config = load_config(path)
-
-        assert config.copilot_settings_path == tmp_path / "settings.json"
-        assert config.copilot_output_path is None
-        assert config.agent_target("copilot") == tmp_path / "settings.json"
-
-    def test_copilot_flags_alone_still_configure_copilot(
-        self, tmp_twsrt_dir: Path, tmp_path: Path
-    ) -> None:
-        """The flags-only mode stays supported (FR-026)."""
-        path = tmp_twsrt_dir / "config.toml"
-        path.write_text(
-            base_config(
-                f'[targets]\ncopilot_output = "{tmp_path / "copilot-flags.txt"}"\n'
-            )
-        )
-
-        config = load_config(path)
-
-        assert config.copilot_settings_path is None
-        assert config.agent_target("copilot") == tmp_path / "copilot-flags.txt"
-
-    def test_jetbrains_xml_list_configures_copilot_jetbrains(
-        self, tmp_twsrt_dir: Path, tmp_path: Path
-    ) -> None:
-        """Every listed IDE file is a target; relative entries resolve like others."""
-        path = tmp_twsrt_dir / "config.toml"
-        path.write_text(
-            base_config(
-                "[targets]\n"
-                f'copilot_jetbrains_xml = ["{tmp_path / "idea.xml"}", "pycharm.xml"]\n'
-            )
-        )
-
-        config = load_config(path)
-
-        assert config.copilot_jetbrains_xml_paths == [
-            tmp_path / "idea.xml",
-            tmp_twsrt_dir / "pycharm.xml",
-        ]
-        assert config.agent_target("copilot-jetbrains") == tmp_path / "idea.xml"
-
-    def test_copilot_jetbrains_unconfigured_names_its_key(
-        self, tmp_twsrt_dir: Path
-    ) -> None:
-        path = tmp_twsrt_dir / "config.toml"
-        path.write_text(base_config())
-
-        config = load_config(path)
-
-        assert config.agent_target("copilot-jetbrains") is None
-        with pytest.raises(ValueError, match=r"\[targets\]\.copilot_jetbrains_xml"):
-            config.require_target("copilot-jetbrains")
-
-    @pytest.mark.parametrize("value", ['"idea.xml"', "[]", '[""]', "[1]"])
-    def test_malformed_jetbrains_xml_value_is_rejected(
-        self, tmp_twsrt_dir: Path, value: str
-    ) -> None:
-        """FR-042: anything but a non-empty list of path strings fails loudly."""
-        path = tmp_twsrt_dir / "config.toml"
-        path.write_text(base_config(f"[targets]\ncopilot_jetbrains_xml = {value}\n"))
-
-        with pytest.raises(ValueError, match="copilot_jetbrains_xml"):
-            load_config(path)
-
-    def test_require_target_names_the_missing_key(self, tmp_twsrt_dir: Path) -> None:
-        path = tmp_twsrt_dir / "config.toml"
-        path.write_text(base_config())
-
-        config = load_config(path)
-
-        with pytest.raises(ValueError, match=r"copilot.*\[targets\]\.copilot_output"):
-            config.require_target("copilot")
-
-    def test_codex_rules_without_codex_config_is_rejected(
-        self, tmp_twsrt_dir: Path
-    ) -> None:
-        """A rules path alone would half-configure an agent; fail loudly."""
-        path = tmp_twsrt_dir / "config.toml"
-        path.write_text(base_config('[targets]\ncodex_rules = "x.txt"\n'))
-
-        with pytest.raises(ValueError, match="codex_rules requires codex_config"):
-            load_config(path)
-
-    def test_loads_codex_targets(self, tmp_twsrt_dir: Path, tmp_path: Path) -> None:
-        codex_config = tmp_path / ".codex/config.toml"
-        codex_rules = tmp_path / ".codex/rules/twsrt.rules"
-        path = tmp_twsrt_dir / "config.toml"
-        path.write_text(
-            base_config(
-                f'[targets]\ncodex_config = "{codex_config}"\n'
-                f'codex_rules = "{codex_rules}"\n'
-            )
-        )
-
-        config = load_config(path)
-
-        assert config.codex_config_path == codex_config
-        assert config.codex_rules_path == codex_rules
-
-    def test_codex_rules_target_is_optional(
-        self, tmp_twsrt_dir: Path, tmp_path: Path
-    ) -> None:
-        codex_config = tmp_path / ".codex/config.toml"
-        path = tmp_twsrt_dir / "config.toml"
-        path.write_text(base_config(f'[targets]\ncodex_config = "{codex_config}"\n'))
-
-        config = load_config(path)
-
-        assert config.codex_rules_path is None
-        assert config.agent_target("codex") == codex_config
-
-
-SRT_ONLY_CONFIG = """schema_version = 1
-default_profile = "default"
-
-[sources.srt]
-[sources.srt.fragments.base]
-path = "srt/base.jsonc"
-
-[profiles.default]
-srt = ["base"]
-"""
-
-
-class TestOptionalBashSource:
-    def test_a_config_without_bash_loads_with_srt_as_its_only_source(
-        self, tmp_twsrt_dir: Path
-    ) -> None:
-        path = tmp_twsrt_dir / "config.toml"
-        path.write_text(SRT_ONLY_CONFIG)
-
-        config = load_config(path)
-
-        assert set(config.sources) == {"srt"}
-
-    def test_without_bash_no_bash_path_is_write_protected(
-        self, tmp_twsrt_dir: Path
-    ) -> None:
-        path = tmp_twsrt_dir / "config.toml"
-        path.write_text(SRT_ONLY_CONFIG)
-
-        config = load_config(path)
-
-        assert {
-            str(Path(entry).relative_to(tmp_twsrt_dir)) for entry in config.policy_files
-        } == {"config.toml", "srt-settings.json", "srt/base.jsonc"}
-
-    def test_srt_stays_required(self, tmp_twsrt_dir: Path) -> None:
-        path = tmp_twsrt_dir / "config.toml"
-        path.write_text(
-            """schema_version = 1
-default_profile = "default"
-
-[sources.bash]
-[sources.bash.fragments.base]
-path = "bash/base.jsonc"
-
-[profiles.default]
-bash = ["base"]
-"""
-        )
-
-        with pytest.raises(ValueError, match="Missing canonical source kind.*srt"):
-            load_config(path)
-
-    def test_a_profile_selecting_bash_without_a_bash_source_is_rejected(
-        self, tmp_twsrt_dir: Path
-    ) -> None:
-        path = tmp_twsrt_dir / "config.toml"
-        path.write_text(SRT_ONLY_CONFIG + 'bash = ["base"]\n')
-
-        with pytest.raises(
-            ValueError,
-            match=r"profiles\.default: source kind 'bash' not configured",
+        for relative in (
+            "config.toml",
+            "policy/base.jsonc",
+            "policy/work.jsonc",
+            "out/policy.json",
+            "out/srt-settings.json",
         ):
-            load_config(path)
+            assert str(tmp_path.resolve() / relative) in config.policy_files
 
 
-class TestUnknownKeys:
-    """ADR 0010 decision 8: nothing in config.toml is silently ignored."""
-
-    def test_a_misspelled_table_is_rejected_by_name(self, tmp_twsrt_dir: Path) -> None:
-        path = tmp_twsrt_dir / "config.toml"
-        path.write_text(base_config('[target]\ncopilot_output = "flags.txt"\n'))
-
-        with pytest.raises(ValueError, match=r"config\.toml: unknown key\(s\): target"):
-            load_config(path)
-
-    def test_a_misspelled_target_is_rejected_and_the_known_ones_are_listed(
-        self, tmp_twsrt_dir: Path
-    ) -> None:
-        path = tmp_twsrt_dir / "config.toml"
-        path.write_text(
-            base_config('[targets]\nclaude_setings = "~/.claude/settings.json"\n')
-        )
-
-        with pytest.raises(
-            ValueError,
-            match=r"targets: unknown key\(s\): claude_setings.*known: .*claude_settings",
-        ):
-            load_config(path)
-
-    def test_a_misspelled_source_output_is_rejected(self, tmp_twsrt_dir: Path) -> None:
-        """It would silently move the canonical srt settings to the default path."""
-        path = tmp_twsrt_dir / "config.toml"
-        path.write_text(base_config().replace('output = "~/.srt', 'outptu = "~/.srt'))
-
-        with pytest.raises(ValueError, match=r"sources\.srt: unknown key.*outptu"):
-            load_config(path)
-
-    def test_an_unknown_fragment_key_is_rejected(self, tmp_twsrt_dir: Path) -> None:
-        path = tmp_twsrt_dir / "config.toml"
-        path.write_text(
-            base_config().replace(
-                'path = "srt/base.jsonc"', 'path = "srt/base.jsonc"\nenabled = false'
-            )
-        )
-
-        with pytest.raises(
-            ValueError, match=r"sources\.srt\.fragments\.base: unknown key.*enabled"
-        ):
-            load_config(path)
-
-    def test_every_documented_target_key_is_known(self, tmp_twsrt_dir: Path) -> None:
-        path = tmp_twsrt_dir / "config.toml"
-        path.write_text(
-            base_config(
-                "[targets]\n"
-                'claude_settings = "~/.claude/settings.json"\n'
-                'copilot_settings = "~/.copilot/settings.json"\n'
-                'copilot_output = "copilot-flags.txt"\n'
-                'copilot_jetbrains_xml = ["~/idea/github-copilot.xml"]\n'
-                'codex_config = "~/.codex/config.toml"\n'
-                'codex_rules = "~/.codex/rules/twsrt.rules"\n'
-            )
-        )
-
-        config = load_config(path)
-
-        assert config.agent_target("claude") is not None
-        assert config.agent_target("codex") is not None
-
-
-class TestProfileNames:
-    """ADR 0010 decision 7: a profile name is a directory below ./.twsrt/."""
-
+class TestMigrateError:
     @pytest.mark.parametrize(
-        "name", ["../evil", "a/b", "a\\b", "..", ".", ".gitignore", ""]
-    )
-    def test_a_name_that_is_not_one_path_component_is_rejected(
-        self, tmp_twsrt_dir: Path, name: str
-    ) -> None:
-        path = tmp_twsrt_dir / "config.toml"
-        path.write_text(base_config(f"[profiles.'{name}']\nsrt = ['base']\n"))
-
-        with pytest.raises(ValueError, match="not a valid profile name"):
-            load_config(path)
-
-    @pytest.mark.parametrize("name", ["work", "personal-srt", "v1.2", "über"])
-    def test_ordinary_names_are_accepted(self, tmp_twsrt_dir: Path, name: str) -> None:
-        path = tmp_twsrt_dir / "config.toml"
-        path.write_text(base_config(f'[profiles."{name}"]\nextends = ["default"]\n'))
-
-        assert name in load_config(path).profiles
-
-    @pytest.mark.parametrize("escape", ["\\n", "\\u0000", "\\u001b", "\\u200b"])
-    def test_an_unprintable_character_is_rejected(
-        self, tmp_twsrt_dir: Path, escape: str
-    ) -> None:
-        path = tmp_twsrt_dir / "config.toml"
-        path.write_text(base_config(f'[profiles."a{escape}b"]\nsrt = ["base"]\n'))
-
-        with pytest.raises(ValueError, match="not a valid profile name"):
-            load_config(path)
-
-    @pytest.mark.parametrize(
-        ("first", "second"),
+        "text",
         [
-            ("slim", "Slim"),
-            ("straße", "STRASSE"),
-            # Composed and decomposed u-umlaut: one directory on APFS.
-            ("\u00fcber", "u\u0308ber"),
+            'schema_version = 1\ndefault_profile = "default"\n',
+            'default_profile = "default"\n',
+            'schema_version = 2\n[sources.srt]\noutput = "x.json"\n',
+        ],
+        ids=["v1", "no-version", "sources-table"],
+    )
+    def test_a_4x_configuration_names_twsrt_migrate(
+        self, tmp_path: Path, text: str
+    ) -> None:
+        with pytest.raises(ValueError, match="twsrt migrate"):
+            load_config(write(tmp_path, text))
+
+
+class TestRejected:
+    @pytest.mark.parametrize(
+        ("replace", "by", "message"),
+        [
+            ("[targets]", "bogus = 1\n[targets]", "unknown key"),
+            ("[targets]", "sandbox_overrides = 1\n[targets]", "removed"),
+            ('path = "policy/base.jsonc"', 'path = "policy/base.json"', ".jsonc"),
+            (
+                'path = "policy/base.jsonc"',
+                'path = "policy/base.jsonc"\nkind = "srt"',
+                "unknown key",
+            ),
+            ('fragments = ["base"]', 'fragments = ["nope"]', "unknown fragment"),
+            ('extends = ["default"]', 'extends = ["nope"]', "unknown profile"),
+            ('extends = ["default"]', 'extends = ["work"]', "cyclic"),
+            ("[profiles.work]", '[profiles.".hidden"]', "profile name"),
+            ("[fidelity.accept]", "[fidelity.refuse]", "unknown key"),
+            ('"path-glob-dropped:', '"no-such-code:', "unknown code"),
+            ("[credential_features]", "[credential_features]\nnope = []", "unknown"),
+            ('copilot = ["deny", "mask"]', 'codex = ["mask"]', "codex supports"),
+            (
+                'srt = ["deny", "mask", "tls-terminate"]',
+                'srt = ["tls-terminate"]',
+                "requires mask",
+            ),
+            (
+                'claude_settings = "claude/settings.json"',
+                'claude_settings = "c.json"',
+                "settings.json",
+            ),
+            (
+                'srt_settings = "out/srt-settings.json"',
+                'srt_settings = "out/policy.json"',
+                "same path",
+            ),
         ],
     )
-    def test_names_sharing_a_directory_on_macos_are_rejected(
-        self, tmp_twsrt_dir: Path, first: str, second: str
+    def test_invalid_configuration_fails(
+        self, tmp_path: Path, replace: str, by: str, message: str
     ) -> None:
-        path = tmp_twsrt_dir / "config.toml"
-        path.write_text(
-            base_config(
-                f'[profiles."{first}"]\nsrt = ["base"]\n'
-                f'[profiles."{second}"]\nsrt = ["base"]\n'
-            )
+        assert replace in FULL
+        with pytest.raises(ValueError, match=message):
+            load_config(write(tmp_path, FULL.replace(replace, by, 1)))
+
+    def test_copilot_mask_needs_copilot_settings(self, tmp_path: Path) -> None:
+        """FR-133: Copilot masks through settings.json."""
+        text = FULL.replace('copilot_settings = "copilot/settings.json"\n', "")
+        text = text.replace("[targets]", '[targets]\ncopilot_output = "flags.txt"')
+        with pytest.raises(ValueError, match="copilot_settings"):
+            load_config(write(tmp_path, text))
+
+
+class TestResolveProfile:
+    def test_parents_first_without_duplicates(self, tmp_path: Path) -> None:
+        config = load_config(write(tmp_path, FULL))
+
+        name, fragments = resolve_profile(config, "work")
+
+        assert name == "work"
+        assert [fragment.name for fragment in fragments] == ["base", "work"]
+
+    def test_default_profile_when_none_named(self, tmp_path: Path) -> None:
+        config = load_config(write(tmp_path, FULL))
+
+        assert resolve_profile(config, None)[0] == "default"
+
+    def test_unknown_profile_lists_available(self, tmp_path: Path) -> None:
+        config = load_config(write(tmp_path, FULL))
+
+        with pytest.raises(ValueError, match="available: default, work"):
+            resolve_profile(config, "nope")
+
+    def test_a_profile_without_fragments_fails(self, tmp_path: Path) -> None:
+        text = FULL.replace(
+            '[profiles.default]\nfragments = ["base"]', "[profiles.default]"
         )
+        config = load_config(write(tmp_path, text))
 
-        with pytest.raises(ValueError, match="same directory") as error:
-            load_config(path)
-        assert repr(first) in str(error.value)
-        assert repr(second) in str(error.value)
-
-
-class TestRemovedKeys:
-    """ADR 0010 decision 8: a 3.x config fails with the replacement named."""
-
-    def test_sandbox_overrides(self, tmp_twsrt_dir: Path) -> None:
-        path = tmp_twsrt_dir / "config.toml"
-        path.write_text(base_config("[sandbox_overrides.yolo]\nenabled = true\n"))
-
-        with pytest.raises(
-            ValueError, match="sandbox_overrides was removed.*always enabled.*ADR 0010"
-        ):
-            load_config(path)
-
-    def test_claude_sync(self, tmp_twsrt_dir: Path) -> None:
-        path = tmp_twsrt_dir / "config.toml"
-        path.write_text(base_config("[claude_sync]\nmode_specific = []\n"))
-
-        with pytest.raises(
-            ValueError, match="claude_sync was removed.*one settings.json.*ADR 0010"
-        ):
-            load_config(path)
-
-    def test_every_removed_key_of_a_table_is_reported_at_once(
-        self, tmp_twsrt_dir: Path
-    ) -> None:
-        path = tmp_twsrt_dir / "config.toml"
-        path.write_text(
-            base_config("[claude_sync]\n[sandbox_overrides.yolo]\nenabled = true\n")
-        )
-
-        with pytest.raises(ValueError, match="(?s)claude_sync was.*sandbox_overrides"):
-            load_config(path)
-
-    def test_claude_settings_must_be_the_file_claude_reads(
-        self, tmp_twsrt_dir: Path
-    ) -> None:
-        """A 3.x value: -w would update a file no longer linked to settings.json,
-        and Claude would keep running the old policy."""
-        path = tmp_twsrt_dir / "config.toml"
-        path.write_text(
-            base_config('[targets]\nclaude_settings = "~/.claude/settings.full.json"\n')
-        )
-
-        with pytest.raises(
-            ValueError, match=r"claude_settings must be named settings\.json.*ADR 0010"
-        ):
-            load_config(path)
-
-    @pytest.mark.parametrize("key", ["claude_settings_yolo", "copilot_output_yolo"])
-    def test_yolo_targets(self, tmp_twsrt_dir: Path, key: str) -> None:
-        path = tmp_twsrt_dir / "config.toml"
-        path.write_text(base_config(f'[targets]\n{key} = "x"\n'))
-
-        with pytest.raises(
-            ValueError, match=f"{key} was removed.*select a profile.*ADR 0010"
-        ):
-            load_config(path)
-
-
-class TestTablesMustBeTables:
-    """ADR 0010 decision 8: a wrongly typed table is neither ignored nor a crash."""
-
-    @pytest.mark.parametrize(
-        "targets",
-        [
-            "targets = []\n",
-            'targets = ""\n',
-            "targets = false\n",
-        ],
-    )
-    def test_a_targets_value_is_rejected(
-        self, tmp_twsrt_dir: Path, targets: str
-    ) -> None:
-        path = tmp_twsrt_dir / "config.toml"
-        path.write_text(targets + base_config())
-
-        with pytest.raises(ValueError, match="targets must be a table"):
-            load_config(path)
-
-    def test_a_targets_array_of_tables_is_rejected(self, tmp_twsrt_dir: Path) -> None:
-        path = tmp_twsrt_dir / "config.toml"
-        path.write_text(
-            base_config('[[targets]]\nclaude_settings = "~/.claude/settings.json"\n')
-        )
-
-        with pytest.raises(ValueError, match="targets must be a table"):
-            load_config(path)
-
-    def test_a_profiles_array_of_tables_is_rejected(self, tmp_twsrt_dir: Path) -> None:
-        path = tmp_twsrt_dir / "config.toml"
-        path.write_text(base_config().replace("[profiles.default]", "[[profiles]]"))
-
-        with pytest.raises(ValueError, match="profiles must be a table"):
-            load_config(path)
-
-    def test_a_sources_array_of_tables_is_rejected(self, tmp_twsrt_dir: Path) -> None:
-        path = tmp_twsrt_dir / "config.toml"
-        path.write_text(
-            'schema_version = 1\ndefault_profile = "default"\n'
-            '[[sources]]\noutput = "x"\n'
-        )
-
-        with pytest.raises(ValueError, match="sources must be a table"):
-            load_config(path)
-
-    def test_a_fragments_array_of_tables_is_rejected(self, tmp_twsrt_dir: Path) -> None:
-        path = tmp_twsrt_dir / "config.toml"
-        path.write_text(
-            base_config().replace(
-                "[sources.bash.fragments.base]", "[[sources.bash.fragments]]"
-            )
-        )
-
-        with pytest.raises(
-            ValueError, match=r"sources\.bash\.fragments must be a table"
-        ):
-            load_config(path)
+        with pytest.raises(ValueError, match="selects no fragments"):
+            resolve_profile(config, "default")

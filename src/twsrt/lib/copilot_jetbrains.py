@@ -11,8 +11,11 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from twsrt.lib.copilot_sandbox import SandboxPolicy, build_policy
-from twsrt.lib.models import AppConfig, DiffResult, SecurityRule
+from twsrt.lib.fidelity import Fidelity, Finding
+from twsrt.lib.models import AppConfig, DiffResult
+from twsrt.lib.policy import Policy
 
+TARGET = "copilot-jetbrains"
 _COMPONENT = "github-copilot"
 # IntelliJ omits an option whose value equals its default when it saves, so
 # diff compares effective values against these.
@@ -35,12 +38,11 @@ _LISTS = (
     "sandboxAllowedHosts",
     "sandboxBlockedHosts",
 )
-JETBRAINS_WARNINGS = (
-    "JetBrains Copilot has no URL rules: its web fetch tool is not restricted "
-    "by deniedUrls",
-    "JetBrains Copilot has no LSP or extension sandbox switch",
-    "JetBrains Copilot has no environment-variable masking (credentials.envVars)",
-)
+JETBRAINS_POSTURE = {
+    "urls": "JetBrains Copilot has no URL rules: its web fetch tool is not "
+    "restricted by deniedUrls",
+    "lsp": "JetBrains Copilot has no LSP or extension sandbox switch",
+}
 
 
 class CopilotJetbrainsGenerator:
@@ -48,10 +50,10 @@ class CopilotJetbrainsGenerator:
     def name(self) -> str:
         return "copilot-jetbrains"
 
-    def generate(self, rules: list[SecurityRule], config: AppConfig) -> str:
+    def generate(self, policy: Policy, config: AppConfig) -> str:
         """Preview: the owned options for every configured file."""
         fragment = ET.Element("component", name=_COMPONENT)
-        _append_owned(fragment, self._values(rules, config))
+        _append_owned(fragment, self._values(policy, config))
         ET.indent(fragment)
         text = ET.tostring(fragment, encoding="unicode")
         return "\n".join(
@@ -59,11 +61,9 @@ class CopilotJetbrainsGenerator:
             for path in config.copilot_jetbrains_xml_paths
         )
 
-    def render_write_files(
-        self, rules: list[SecurityRule], config: AppConfig
-    ) -> dict[Path, str]:
+    def render_write_files(self, policy: Policy, config: AppConfig) -> dict[Path, str]:
         """Every configured XML with the owned options replaced."""
-        options, lists = self._values(rules, config)
+        options, lists = self._values(policy, config)
         files: dict[Path, str] = {}
         for path in config.copilot_jetbrains_xml_paths:
             root = _read(path)
@@ -77,21 +77,53 @@ class CopilotJetbrainsGenerator:
             files[path] = ET.tostring(root, encoding="unicode") + "\n"
         return files
 
-    def compatibility_warnings(
-        self, rules: list[SecurityRule], config: AppConfig
-    ) -> list[str]:
-        if not config.copilot_jetbrains_xml_paths:
-            return []
-        return [*build_policy(rules, config)[1], *JETBRAINS_WARNINGS]
+    def compatibility_warnings(self, policy: Policy, config: AppConfig) -> list[str]:
+        return []
 
-    def diff(
-        self, rules: list[SecurityRule], target: Path, config: AppConfig
-    ) -> DiffResult:
+    def findings(self, policy: Policy, config: AppConfig) -> list[Finding]:
+        findings = build_policy(policy, config, TARGET)[1]
+        for rule, message in JETBRAINS_POSTURE.items():
+            findings.append(
+                _finding(
+                    "posture-unconfined-tools", Fidelity.UNSUPPORTED, rule, message
+                )
+            )
+        for command in (*policy.commands.deny, *policy.commands.ask):
+            findings.append(
+                _finding(
+                    "command-rules-missing",
+                    Fidelity.LOSSY_UNSAFE,
+                    command,
+                    "JetBrains Copilot has no command rules",
+                )
+            )
+        for command in policy.commands.allow:
+            findings.append(
+                _finding(
+                    "command-allow-skipped",
+                    Fidelity.LOSSY_SAFE,
+                    command,
+                    "JetBrains Copilot has no command rules; allow rules are not emitted",
+                )
+            )
+        # FR-140: the IDE can neither remove nor mask a variable.
+        for credential in policy.credentials:
+            findings.append(
+                _finding(
+                    "credential-visible",
+                    Fidelity.LOSSY_UNSAFE,
+                    credential.name,
+                    "JetBrains Copilot cannot remove or mask environment variables",
+                )
+            )
+        return findings
+
+    def diff(self, policy: Policy, target: Path, config: AppConfig) -> DiffResult:
         """Effective values of owned options and lists, per configured file.
 
         `target` is the first configured file; every file is compared.
         """
-        options, lists = self._values(rules, config)
+        options, lists = self._values(policy, config)
         missing: list[str] = []
         extra: list[str] = []
         for path in config.copilot_jetbrains_xml_paths:
@@ -129,9 +161,9 @@ class CopilotJetbrainsGenerator:
         )
 
     def _values(
-        self, rules: list[SecurityRule], config: AppConfig
+        self, source: Policy, config: AppConfig
     ) -> tuple[dict[str, bool], dict[str, list[str]]]:
-        policy: SandboxPolicy = build_policy(rules, config)[0]
+        policy: SandboxPolicy = build_policy(source, config, TARGET)[0]
         options = {
             "sandboxEnabled": True,
             "sandboxAddCurrentWorkingDirectory": policy.add_cwd,
@@ -204,3 +236,7 @@ def _component(root: ET.Element, create: bool) -> ET.Element | None:
 
 def _find_option(component: ET.Element, name: str) -> ET.Element | None:
     return component.find(f"option[@name='{name}']")
+
+
+def _finding(code: str, fidelity: Fidelity, rule: str, message: str) -> Finding:
+    return Finding(TARGET, code, fidelity, rule, message)
