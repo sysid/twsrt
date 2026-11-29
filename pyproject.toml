@@ -1,6 +1,6 @@
 [project]
 name = "twsrt"
-version = "4.0.0"
+version = "4.0.1"
 description = "Agent security configuration generator — translates canonical security rules into agent-specific configs"
 readme = "README.md"
 license = "BSD-3-Clause"
@@ -39,13 +39,13 @@ dev = [
     "pytest-cov>=6.0.0",
     "pytest-mock>=3.14.0",
     "ruff>=0.8.4",
-    "pre-commit>=4.0.0",
+    "pre-commit>=4.0.1",
     "build>=1.2.2",
     "bump-my-version>=0.28.0",
 ]
 
 [tool.bumpversion]
-current_version = "4.0.0"
+current_version = "4.0.1"
 commit = true
 tag = false
 tag_name = "v{new_version}"
