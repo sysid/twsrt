@@ -1,8 +1,14 @@
-"""Golden outputs: the files and stdout twsrt produces for fixed configurations.
+"""Golden outputs: the files twsrt produces for fixed configurations.
 
 The expected files were captured from twsrt 4.0.1 (design A2, plan S01) and
-are the byte-level oracle for the vendor-neutral core refactor: every slice
-that moves a generator onto the new policy model must leave them unchanged.
+are the oracle for the vendor-neutral core refactor: every slice that moves a
+generator onto the new policy model must leave them unchanged.
+
+JSON, TOML and XML compare as parsed documents: object key order and XML
+attribute order are ignored, list and element order are kept. 4.x key order
+followed fragment order, which the policy model deliberately does not carry.
+Text files (Copilot flags, Codex rules) compare byte for byte. Command stdout
+is not compared: it repeats the files (decided by user, 2026-11-29).
 
 Each case runs in a copy of tests/golden/cases/<case>/ with HOME and the
 working directory inside that copy, so no host path leaks into an output.
@@ -20,7 +26,9 @@ import dataclasses
 import json
 import os
 import shutil
+import tomllib
 from enum import Enum
+from xml.etree.ElementTree import canonicalize
 from pathlib import Path
 
 import pytest
@@ -113,7 +121,6 @@ def _run_case(case: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dic
     for name, argv in COMMANDS[case]:
         result = runner.invoke(app, ["-c", str(config_file), *argv])
         assert result.exit_code == 0, f"{case} {name}: {result.output}"
-        produced[f"stdout/{name}.txt"] = _normalize(result.stdout, root)
 
     for directory in OUTPUT_DIRS:
         for path in sorted((root / directory).rglob("*")):
@@ -128,6 +135,19 @@ def _run_case(case: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dic
         records = _probes(config_file, profile, root, home)
         produced[f"probes/{profile}.json"] = json.dumps(records, indent=2) + "\n"
     return produced
+
+
+def _parsed(relative: str, text: str) -> object:
+    """The comparable form of a golden file: parsed where the format allows."""
+    suffix = Path(relative).suffix
+    if suffix == ".json":
+        return json.loads(text)
+    if suffix == ".toml":
+        return tomllib.loads(text)
+    if suffix == ".xml":
+        # The <ROOT> token is not well-formed inside an attribute value.
+        return canonicalize(text.replace("<ROOT>", "@ROOT@"), strip_text=True)
+    return text
 
 
 def _expected(case: str) -> dict[str, str]:
@@ -161,4 +181,6 @@ def test_outputs_match_the_golden_baseline(
     expected = _expected(case)
     assert sorted(produced) == sorted(expected), "set of produced files differs"
     for relative, text in expected.items():
-        assert produced[relative] == text, f"{case}: {relative} differs"
+        assert _parsed(relative, produced[relative]) == _parsed(relative, text), (
+            f"{case}: {relative} differs"
+        )
