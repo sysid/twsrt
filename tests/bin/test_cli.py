@@ -774,8 +774,12 @@ class TestGenerate:
     ) -> None:
         config = _make_config(tmp_path, {"commands": {"deny": ["rm"]}}, targets=False)
         codex_config = tmp_path / ".codex" / "config.toml"
+        # Without codex_rules the deny rule reaches no Codex file: accepted here.
         config.write_text(
-            config.read_text() + "\n[targets]\n" + f'codex_config = "{codex_config}"\n'
+            config.read_text()
+            + '\n[fidelity.accept]\ncodex = ["command-rules-missing:rm"]\n'
+            + "\n[targets]\n"
+            + f'codex_config = "{codex_config}"\n'
         )
 
         result = runner.invoke(app, ["-c", str(config), "generate", "codex", "--write"])
@@ -1130,6 +1134,11 @@ class TestUS2AcceptanceScenarios:
             "commands": {"deny": ["rm"]},
         }
         config = _make_config(tmp_path, fragment)
+        # _make_config sets no codex_rules, so the deny rule reaches no Codex file.
+        config.write_text(
+            config.read_text()
+            + '[fidelity.accept]\ncodex = ["command-rules-missing:rm"]\n'
+        )
         result = runner.invoke(app, ["-c", str(config), "generate"])
         assert result.exit_code == 0, result.output
         # Should show headers for both agents
@@ -1631,6 +1640,11 @@ class TestUnconfiguredAgents:
     ) -> None:
         """An unconfigured copilot no longer dumps its flags to stdout."""
         config = _make_config_for_agents(tmp_path, "codex")
+        # No codex_rules: the fragment's deny rule reaches no Codex file.
+        config.write_text(
+            config.read_text()
+            + '[fidelity.accept]\ncodex = ["command-rules-missing:rm"]\n'
+        )
 
         result = runner.invoke(
             app,

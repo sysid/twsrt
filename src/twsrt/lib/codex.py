@@ -363,7 +363,7 @@ def _translate(
     if filesystem:
         profile["filesystem"] = filesystem
     profile["network"] = _network(policy, findings)
-    _commands(policy, findings)
+    _commands(policy, config, findings)
 
     output: dict[str, Any] = dict(_OWNED_TOP_LEVEL)
     output["features"] = dict(_OWNED_FEATURES)
@@ -459,7 +459,19 @@ def _network(policy: Policy, findings: list[Finding]) -> dict[str, Any]:
     return section
 
 
-def _commands(policy: Policy, findings: list[Finding]) -> None:
+def _commands(policy: Policy, config: AppConfig, findings: list[Finding]) -> None:
+    if config.codex_rules_path is None:
+        # Deny rules exist only as forbidden rules in the rules file.
+        for command in policy.commands.deny:
+            findings.append(
+                _finding(
+                    "command-rules-missing",
+                    Fidelity.LOSSY_UNSAFE,
+                    command,
+                    f"Codex command rule {command!r} is not enforced without "
+                    "[targets].codex_rules (the forbidden rules file)",
+                )
+            )
     for command in policy.commands.ask:
         findings.append(
             _finding(
