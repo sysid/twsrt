@@ -23,8 +23,16 @@ from twsrt.lib.sources import (
 _MANAGED_PATH_LISTS = ("denyRead", "denyWrite", "allowWrite")
 
 # ADR 0010: the same posture for every profile. Claude treats an absent
-# `enabled` as off and allows unsandboxed retries by default.
-_FIXED_POSTURE = {"enabled": True, "allowUnsandboxedCommands": False}
+# `enabled` as off, allows unsandboxed retries by default, and runs commands
+# unsandboxed when the sandbox cannot start unless failIfUnavailable is set.
+_FIXED_POSTURE = {
+    "enabled": True,
+    "allowUnsandboxedCommands": False,
+    "failIfUnavailable": True,
+}
+# Without strictAllowlist Claude hands a host outside allowedDomains to the
+# permission mode (bypass mode allows it); srt denies it.
+_FIXED_NETWORK_POSTURE = {"strictAllowlist": True}
 
 
 class ClaudeGenerator:
@@ -39,6 +47,7 @@ class ClaudeGenerator:
         ask: list[str] = []
         allow: list[str] = []
         domains: list[str] = []
+        denied_domains: list[str] = []
 
         for rule in rules:
             if rule.scope == Scope.READ and rule.action == Action.DENY:
@@ -74,8 +83,11 @@ class ClaudeGenerator:
                 domains.append(rule.pattern)
 
             elif rule.scope == Scope.NETWORK and rule.action == Action.DENY:
-                # FR-006: deniedDomains → WebFetch deny only (no sandbox.network)
+                # FR-006: deniedDomains → WebFetch deny for the in-process
+                # tool + sandbox.network.deniedDomains for commands, where it
+                # beats a wildcard allow.
                 deny.append(f"WebFetch(domain:{rule.pattern})")
+                denied_domains.append(rule.pattern)
 
             elif rule.scope == Scope.EXECUTE and rule.action == Action.DENY:
                 # FR-010: Bash deny — bare command + wildcard
@@ -87,8 +99,9 @@ class ClaudeGenerator:
                 ask.append(f"Bash({rule.pattern})")
                 ask.append(f"Bash({rule.pattern} *)")
 
-        network: dict = {"allowedDomains": domains}
+        network: dict = {"allowedDomains": domains, "deniedDomains": denied_domains}
         network.update(config.network_config)
+        network.update(_FIXED_NETWORK_POSTURE)
 
         sandbox: dict = {"network": network}
 
@@ -127,8 +140,25 @@ class ClaudeGenerator:
     def compatibility_warnings(
         self, rules: list[SecurityRule], config: AppConfig
     ) -> list[str]:
-        """Claude generation has no additional lossy mappings to report."""
-        return []
+        """Hand-denied hosts the merge drops: losing a deny widens egress."""
+        target = config.claude_settings_path
+        if target is None or not target.exists():
+            return []
+        network = _read_settings(target).get("sandbox", {}).get("network", {})
+        policy_denied = {
+            rule.pattern
+            for rule in rules
+            if rule.scope == Scope.NETWORK and rule.action == Action.DENY
+        }
+        dropped = sorted(set(network.get("deniedDomains", [])) - policy_denied)
+        if not dropped:
+            return []
+        return [
+            f"{target}: sandbox.network.deniedDomains lists {len(dropped)} "
+            "host(s) the policy does not deny; the merge removes them: "
+            + ", ".join(dropped)
+            + ". Add them to the srt deniedDomains to keep them denied"
+        ]
 
     def diff(
         self, rules: list[SecurityRule], target: Path, config: AppConfig
@@ -155,22 +185,23 @@ class ClaudeGenerator:
             for entry in ext_set - gen_set:
                 extra.append(entry)
 
-        # Compare sandbox.network.allowedDomains
-        gen_domains = set(
-            generated.get("sandbox", {}).get("network", {}).get("allowedDomains", [])
-        )
-        ext_domains = set(
-            existing.get("sandbox", {}).get("network", {}).get("allowedDomains", [])
-        )
-        for d in gen_domains - ext_domains:
-            missing.append(f"network:{d}")
-        for d in ext_domains - gen_domains:
-            extra.append(f"network:{d}")
-
-        # Compare pass-through network config keys
         gen_network = generated.get("sandbox", {}).get("network", {})
         ext_network = existing.get("sandbox", {}).get("network", {})
-        for key in _NETWORK_CONFIG_KEYS:
+
+        # Compare sandbox.network.allowedDomains / deniedDomains
+        for key, label in (
+            ("allowedDomains", "network"),
+            ("deniedDomains", "network.denied"),
+        ):
+            gen_domains = set(gen_network.get(key, []))
+            ext_domains = set(ext_network.get(key, []))
+            for d in gen_domains - ext_domains:
+                missing.append(f"{label}:{d}")
+            for d in ext_domains - gen_domains:
+                extra.append(f"{label}:{d}")
+
+        # Compare pass-through and fixed network config keys
+        for key in dict.fromkeys((*_NETWORK_CONFIG_KEYS, *_FIXED_NETWORK_POSTURE)):
             gen_val = gen_network.get(key)
             ext_val = ext_network.get(key)
             if gen_val != ext_val:
@@ -290,7 +321,8 @@ def _read_settings(target: Path) -> dict[str, Any]:
         require_strings(permissions, key, f"permissions.{key}")
     sandbox = section(settings, "sandbox", "sandbox")
     network = section(sandbox, "network", "sandbox.network")
-    require_strings(network, "allowedDomains", "sandbox.network.allowedDomains")
+    for key in ("allowedDomains", "deniedDomains"):
+        require_strings(network, key, f"sandbox.network.{key}")
     section(sandbox, "filesystem", "sandbox.filesystem")
     return settings
 

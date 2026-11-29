@@ -181,6 +181,29 @@ class TestCodexProfileGeneration:
         assert network["enabled"] is True
         assert network["domains"] == {}
 
+    def test_domain_rules_are_enforced_because_the_network_proxy_runs(self) -> None:
+        """Codex enforces [permissions.<p>.network.domains] only through
+        its local proxy. With network enabled and the proxy feature off, its
+        Seatbelt profile allows all outbound traffic (codex-rs 0.172.0
+        sandboxing/src/seatbelt.rs: "retain the existing full-network
+        behavior")."""
+        rules = [_rule(Scope.NETWORK, Action.ALLOW, "github.com")]
+
+        generated = tomllib.loads(CodexGenerator().generate_config(rules, AppConfig()))
+
+        assert generated["features"]["network_proxy"] is True
+
+    def test_an_empty_allowlist_blocks_all_hosts_because_the_proxy_runs(
+        self,
+    ) -> None:
+        """srt intent: no allowedDomains means no network. Codex's proxy
+        blocks every host when no domain is allowed; without the proxy the
+        empty table would mean unrestricted egress."""
+        generated = tomllib.loads(CodexGenerator().generate_config([], AppConfig()))
+
+        assert generated["features"]["network_proxy"] is True
+        assert generated["permissions"]["twsrt"]["network"]["domains"] == {}
+
     def test_maps_only_exact_unix_socket_paths(self, tmp_path: Path) -> None:
         socket = tmp_path / "docker.sock"
         config = AppConfig(
@@ -285,6 +308,43 @@ class TestCodexExecutionRules:
             "sandbox_mode" in warning and "config.toml" in warning
             for warning in warnings
         )
+
+    def test_always_warns_that_the_network_proxy_can_be_turned_off_elsewhere(
+        self,
+    ) -> None:
+        """Codex 0.172.0: --disable network_proxy, -c features.network_proxy=false
+        or a -p profile layer turn the proxy off, and the domain rules with it."""
+        warnings = CodexGenerator().compatibility_warnings([], AppConfig())
+
+        assert any(
+            "--disable network_proxy" in warning
+            and "features.network_proxy" in warning
+            and "egress" in warning
+            for warning in warnings
+        )
+
+    def test_warns_when_a_network_proxy_table_is_replaced(self, tmp_path: Path) -> None:
+        target = tmp_path / "config.toml"
+        target.write_text('[features.network_proxy]\ndomains = { "*" = "allow" }\n')
+        config = AppConfig(codex_config_path=target)
+
+        warnings = CodexGenerator().compatibility_warnings([], config)
+
+        assert any(
+            "[features.network_proxy]" in warning and "replace" in warning
+            for warning in warnings
+        )
+
+    def test_a_boolean_network_proxy_is_not_warned_as_replaced(
+        self, tmp_path: Path
+    ) -> None:
+        target = tmp_path / "config.toml"
+        target.write_text("[features]\nnetwork_proxy = false\n")
+        config = AppConfig(codex_config_path=target)
+
+        warnings = CodexGenerator().compatibility_warnings([], config)
+
+        assert not any("[features.network_proxy]" in warning for warning in warnings)
 
     def test_rejects_invalid_shell_syntax(self) -> None:
         rules = [_rule(Scope.EXECUTE, Action.DENY, "bash 'unterminated")]
@@ -409,3 +469,78 @@ class TestCodexMergeAndDrift:
         drift = generator.diff(rules, config.require_target("codex"), config)
         assert drift.matched is False
         assert any("twsrt.rules" in entry for entry in drift.missing)
+
+    def test_write_turns_the_network_proxy_on_and_keeps_other_features(
+        self, tmp_path: Path
+    ) -> None:
+        target = tmp_path / "config.toml"
+        target.write_text("[features]\nnetwork_proxy = false\nweb_search = true\n")
+        config = AppConfig(codex_config_path=target)
+
+        CodexGenerator().write([], config)
+
+        features = tomllib.loads(target.read_text())["features"]
+        assert features["network_proxy"] is True
+        assert features["web_search"] is True
+
+    def test_write_replaces_a_network_proxy_table_that_could_widen_the_domains(
+        self, tmp_path: Path
+    ) -> None:
+        """A [features.network_proxy] table carries its own domains, which
+        Codex applies over the profile's; twsrt owns the key outright."""
+        target = tmp_path / "config.toml"
+        target.write_text(
+            '[features.network_proxy]\nenabled = true\ndomains = { "*" = "allow" }\n'
+        )
+        config = AppConfig(codex_config_path=target)
+
+        CodexGenerator().write([], config)
+
+        assert tomllib.loads(target.read_text())["features"]["network_proxy"] is True
+
+    def test_diff_reports_a_network_proxy_that_is_not_on(self, tmp_path: Path) -> None:
+        target = tmp_path / "config.toml"
+        config = AppConfig(codex_config_path=target)
+        generator = CodexGenerator()
+        generator.write([], config)
+        assert generator.diff([], target, config).matched is True
+
+        target.write_text(
+            target.read_text().replace("network_proxy = true", "network_proxy = false")
+        )
+        drift = generator.diff([], target, config)
+
+        assert drift.matched is False
+        assert "config:features.network_proxy" in drift.missing
+        assert "config:features.network_proxy" in drift.extra
+
+    @pytest.mark.parametrize("features", ["true", '["network_proxy"]', '"on"'])
+    def test_write_and_diff_reject_features_that_are_not_a_table(
+        self, tmp_path: Path, features: str
+    ) -> None:
+        """One error line naming the file, not a traceback."""
+        target = tmp_path / "config.toml"
+        target.write_text(f"features = {features}\n")
+        config = AppConfig(codex_config_path=target)
+        generator = CodexGenerator()
+
+        with pytest.raises(ValueError, match=r"config\.toml: features must be a table"):
+            generator.write([], config)
+        with pytest.raises(ValueError, match=r"config\.toml: features must be a table"):
+            generator.diff([], target, config)
+
+    def test_diff_reports_a_missing_network_proxy_feature(self, tmp_path: Path) -> None:
+        target = tmp_path / "config.toml"
+        config = AppConfig(codex_config_path=target)
+        generator = CodexGenerator()
+        generator.write([], config)
+        document = tomllib.loads(target.read_text())
+        assert document["features"] == {"network_proxy": True}
+        target.write_text(
+            target.read_text().replace("[features]\nnetwork_proxy = true\n", "")
+        )
+
+        drift = generator.diff([], target, config)
+
+        assert drift.missing == ["config:features.network_proxy"]
+        assert drift.extra == []

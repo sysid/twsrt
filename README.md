@@ -254,17 +254,17 @@ complete examples in [example/](example/).
 
 | | Claude Code | Codex | Copilot CLI | Copilot in JetBrains |
 |---|---|---|---|---|
-| twsrt writes | `~/.claude/settings.json` (selective merge) | `~/.codex/config.toml` profile `twsrt` + `.rules` | `settings.json` keys `sandbox`, `allowedUrls`, `deniedUrls`; flag snippet | `sandbox*` options of each `github-copilot.xml` |
+| twsrt writes | `~/.claude/settings.json` (selective merge) | `~/.codex/config.toml` profile `twsrt`, `features.network_proxy` + `.rules` | `settings.json` keys `sandbox`, `allowedUrls`, `deniedUrls`; flag snippet | `sandbox*` options of each `github-copilot.xml` |
 | Paths and domains | native sandbox, always on | native sandbox | native sandbox; flags-only mode: run under `srt` | native sandbox |
 | Bash `deny` | `Bash(…)` deny | `forbidden` escalation rule | `--deny-tool` flag | — |
 | Bash `ask` | `Bash(…)` ask | Codex default, not restated | `--deny-tool` flag (warned) | — |
 | Built-in tools | in-process, permission rules only | sandboxed subprocesses | in-process, checked in software | in-process, checked in software |
-| Translation compromises | `deniedDomains` only as `WebFetch` deny; srt keys without a Claude counterpart dropped (neither warned) | `denyWrite` globs become full `deny`; proxy, socket-directory, Mach and violation settings skipped (Mach without a warning); Bash `allow`/`ask` not compiled | path globs dropped or expanded once; `:port` stripped; srt-only fields dropped; Bash `ask` becomes a deny flag | as Copilot CLI; no URL rules, no Bash rules |
+| Translation compromises | srt keys without a Claude counterpart dropped (not warned) | `denyWrite` globs become full `deny`; proxy, socket-directory, Mach and violation settings skipped (Mach without a warning); Bash `allow`/`ask` not compiled | path globs dropped or expanded once; `:port` stripped; srt-only fields dropped; Bash `ask` becomes a deny flag | as Copilot CLI; no URL rules, no Bash rules |
 
 | Agent | Must know |
 |---|---|
-| Claude Code | twsrt rewrites only `permissions.deny`/`ask`, its `WebFetch(domain:…)` and `Edit(…)` allows, and srt's `sandbox` keys; hooks, plugins and model survive. File paths become `Read`/`Edit` permission rules, so the edit tools no longer prompt below `allowWrite` ([ADR 0002](doc/adr/0002-claude-file-rules-as-permission-rules.md)). `sandbox.enabled: true` and `allowUnsandboxedCommands: false` are fixed; one session without sandbox: `claude --settings '{"sandbox":{"enabled":false}}'` |
-| Codex | A top-level `sandbox_mode` in `config.toml` aborts generation, but in *any other* config layer, or `--sandbox` on the CLI, it silently disables the twsrt profile: run `codex doctor` after changing Codex config. Restart Codex after generating |
+| Claude Code | twsrt rewrites only `permissions.deny`/`ask`, its `WebFetch(domain:…)` and `Edit(…)` allows, and srt's `sandbox` keys; hooks, plugins and model survive. File paths become `Read`/`Edit` permission rules, so the edit tools no longer prompt below `allowWrite` ([ADR 0002](doc/adr/0002-claude-file-rules-as-permission-rules.md)). `sandbox.enabled: true`, `allowUnsandboxedCommands: false`, `failIfUnavailable: true` and `network.strictAllowlist: true` are fixed (a host outside `allowedDomains` is denied, never prompted); hosts added by hand to `sandbox.network.deniedDomains` are dropped on `-w` (warned); one session without sandbox: `claude --settings '{"sandbox":{"enabled":false}}'` |
+| Codex | A top-level `sandbox_mode` in `config.toml` aborts generation, but in *any other* config layer, or `--sandbox` on the CLI, it silently disables the twsrt profile: run `codex doctor` after changing Codex config. twsrt owns `features.network_proxy = true`: without the proxy Codex ignores the domain rules and allows all egress (`--disable network_proxy` or another layer can still turn it off unseen). Restart Codex after generating |
 | Copilot CLI | Use the native sandbox (`copilot_settings`) **or** flags-only under `srt` (`copilot_output` alone), never both. Path globs are literal in Copilot and mostly dropped (warned). Bash rules exist only as flags: without `copilot_output` they are not enforced (warned). twsrt owns `allowedUrls`/`deniedUrls`; URLs approved inside Copilot are removed on the next `-w` |
 | Copilot JetBrains | Close the IDE before `-w`: a running IDE's file is skipped (red warning, exit 0). List each IDE product and version in `copilot_jetbrains_xml`; new versions are not discovered |
 
@@ -328,6 +328,7 @@ not the agents' native sandboxes. [Sandbox probes](doc/REFERENCE.md#sandbox-prob
 | macOS: srt keeps a symlinked deny path unresolved | `denyRead: ["~/.aws"]` blocks nothing when `~/.aws` is a symlink | Deny the real path too; `twsrt test` reports a `(realpath)` `FAIL` |
 | srt anchors relative paths and `**/x` at its launch directory | `"**/.env"` protects nothing outside the launch directory | Use `~/` or absolute prefixes for rules that must hold everywhere |
 | Codex `sandbox_mode` in another config layer | The twsrt profile is silently ignored | `codex doctor` after changing Codex config |
+| Codex `--disable network_proxy` or `features.network_proxy = false` in another config layer | Domain rules ignored, unrestricted egress | Never disable the proxy; twsrt checks only the managed `config.toml` |
 
 Threat model, rationale and every known gap: [SECURITY_CONCEPT.md](SECURITY_CONCEPT.md).
 

@@ -1279,7 +1279,12 @@ class TestDiffCommand:
             "sandbox": {
                 "enabled": True,
                 "allowUnsandboxedCommands": False,
-                "network": {"allowedDomains": []},
+                "failIfUnavailable": True,
+                "network": {
+                    "allowedDomains": [],
+                    "deniedDomains": [],
+                    "strictAllowlist": True,
+                },
                 "filesystem": {"denyRead": [], "denyWrite": [], "allowWrite": []},
             },
         }
@@ -1355,7 +1360,12 @@ class TestUS3AcceptanceScenarios:
             "sandbox": {
                 "enabled": True,
                 "allowUnsandboxedCommands": False,
-                "network": {"allowedDomains": []},
+                "failIfUnavailable": True,
+                "network": {
+                    "allowedDomains": [],
+                    "deniedDomains": [],
+                    "strictAllowlist": True,
+                },
                 "filesystem": {"denyRead": [], "denyWrite": [], "allowWrite": []},
             },
         }
@@ -1386,7 +1396,12 @@ class TestUS3AcceptanceScenarios:
             "sandbox": {
                 "enabled": True,
                 "allowUnsandboxedCommands": False,
-                "network": {"allowedDomains": []},
+                "failIfUnavailable": True,
+                "network": {
+                    "allowedDomains": [],
+                    "deniedDomains": [],
+                    "strictAllowlist": True,
+                },
                 "filesystem": {"denyRead": [], "denyWrite": [], "allowWrite": []},
             },
         }
@@ -1410,7 +1425,12 @@ class TestUS3AcceptanceScenarios:
             "sandbox": {
                 "enabled": True,
                 "allowUnsandboxedCommands": False,
-                "network": {"allowedDomains": []},
+                "failIfUnavailable": True,
+                "network": {
+                    "allowedDomains": [],
+                    "deniedDomains": [],
+                    "strictAllowlist": True,
+                },
                 "filesystem": {"denyRead": [], "denyWrite": [], "allowWrite": []},
             },
         }

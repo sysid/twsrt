@@ -191,9 +191,10 @@ are not included ([ADR 0008](doc/adr/0008-policy-files-are-write-denied.md)).
   clash names the profile and path.
 - **Explicit warnings.** Codex and Copilot targets report each lossy mapping
   (ask → deny for Copilot, glob narrowing for Codex, dropped globs) on every
-  `generate`. The Claude target reports none; its losses (`deniedDomains` only as
-  `WebFetch` deny, srt keys without a Claude counterpart) are documented in the
-  README's Agents table.
+  `generate`. The Claude target reports only hand-added
+  `sandbox.network.deniedDomains` hosts the merge drops; its other loss (srt
+  keys without a Claude counterpart) is documented in the README's Agents
+  table.
 - **Secret-safe diagnostics.** `--verbose` never prints policy contents,
   environment values or credentials; probe stdout is never captured, except
   the three-digit proxy status of a wildcard-domain probe.
@@ -370,6 +371,14 @@ sandbox and ignores `default_permissions`, without an error. twsrt's
 invisible to it. Mitigations: twsrt warns whenever it renders the Codex
 target, and `codex doctor` shows the effective sandbox posture. Run it after
 changing any Codex config.
+
+The same blind spot applies to the network proxy. Codex enforces the profile's
+`domains` only through its proxy; twsrt pins `features.network_proxy = true`
+in the owned `config.toml`, but `--disable network_proxy`,
+`-c features.network_proxy=false` or `features.network_proxy = false` in any
+other layer (for example a `-p` profile file) turn it off, and sandboxed
+commands then get unrestricted egress while `twsrt diff` reports matched.
+twsrt warns about this whenever it renders the Codex target.
 
 ### 7.4 Symlinked deny paths (macOS)
 
