@@ -65,6 +65,11 @@ filename = "VERSION"
 
 [[tool.bumpversion.files]]
 filename = "pyproject.toml"
+# Default search is the bare version, which also hits any dependency pin that
+# happens to equal it (pre-commit>=4.0.1 became >=5.0.0 on the 5.0 bump).
+# Matches [project].version; current_version is updated by the tool itself.
+search = 'version = "{current_version}"'
+replace = 'version = "{new_version}"'
 
 [[tool.bumpversion.files]]
 filename = "src/twsrt/bin/cli.py"
