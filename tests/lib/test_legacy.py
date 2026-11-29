@@ -175,3 +175,24 @@ def test_converted_fragments_compile_into_the_4x_policy() -> None:
     assert policy.network.mode == "allowlist"
     assert policy.commands.deny == ("sudo",)
     assert policy.credentials == (EnvVarCredential("J", "mask", ("j.example",)),)
+
+
+def test_plaintext_inject_off_is_the_srt_default_and_dropped() -> None:
+    """srt 0.0.83 credentials.allowPlaintextInject defaults to false; twsrt
+    never emits the cleartext escape hatch, so false converts to nothing."""
+    converted = convert_srt_fragment(
+        {
+            "credentials": {
+                "allowPlaintextInject": False,
+                "envVars": [{"name": "A", "mode": "deny"}],
+            }
+        },
+        SOURCE,
+    )
+    assert converted == {"credentials": {"envVars": {"A": {"mode": "deny"}}}}
+
+
+def test_plaintext_inject_on_is_refused() -> None:
+    with pytest.raises(ValueError) as error:
+        convert_srt_fragment({"credentials": {"allowPlaintextInject": True}}, SOURCE)
+    assert SOURCE in str(error.value) and "allowPlaintextInject" in str(error.value)
