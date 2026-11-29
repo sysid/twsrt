@@ -1,0 +1,25 @@
+schema_version = 1
+default_profile = "default"
+
+[sources.srt]
+output = "out/srt-settings.json"
+[sources.srt.fragments.base]
+path = "srt/base.jsonc"
+[sources.srt.fragments.cloud]
+path = "srt/cloud.jsonc"
+
+[sources.bash]
+output = "out/bash-rules.json"
+[sources.bash.fragments.base]
+path = "bash/base.jsonc"
+
+[profiles.slim]
+srt = ["base"]
+bash = ["base"]
+
+[profiles.default]
+extends = ["slim"]
+srt = ["cloud"]
+
+[targets]
+claude_settings = "targets/claude/settings.json"

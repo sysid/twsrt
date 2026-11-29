@@ -1,0 +1,14 @@
+{
+  "deny": [
+    "git push --force",
+    "rm -rf",
+    "sudo"
+  ],
+  "ask": [
+    "git commit",
+    "git push"
+  ],
+  "allow": [
+    "ls"
+  ]
+}

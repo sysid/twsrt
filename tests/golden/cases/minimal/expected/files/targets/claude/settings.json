@@ -1,0 +1,29 @@
+{
+  "permissions": {
+    "deny": [
+      "Edit(/<ROOT>/config.toml)",
+      "Edit(/<ROOT>/out/srt-settings.json)",
+      "Edit(/<ROOT>/srt/base.jsonc)"
+    ],
+    "ask": [],
+    "allow": [
+      "Edit(.)",
+      "Edit(./**)"
+    ]
+  },
+  "sandbox": {
+    "network": {
+      "allowedDomains": [],
+      "deniedDomains": [],
+      "strictAllowlist": true
+    },
+    "filesystem": {
+      "denyRead": [],
+      "denyWrite": [],
+      "allowWrite": []
+    },
+    "enabled": true,
+    "allowUnsandboxedCommands": false,
+    "failIfUnavailable": true
+  }
+}

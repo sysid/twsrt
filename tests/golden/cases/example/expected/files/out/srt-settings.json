@@ -1,0 +1,63 @@
+{
+  "enabled": true,
+  "allowPty": true,
+  "enableWeakerNetworkIsolation": true,
+  "ignoreViolations": {
+    "*": [
+      "/usr/bin"
+    ],
+    "git push": [
+      "/usr/bin/nc"
+    ]
+  },
+  "filesystem": {
+    "denyRead": [
+      "~/cloud/credentials",
+      "~/secrets",
+      "~/vault/*.key"
+    ],
+    "allowRead": [
+      "~/secrets/public"
+    ],
+    "denyWrite": [
+      "**/generated-lock",
+      "<ROOT>/bash/base.jsonc",
+      "<ROOT>/config.toml",
+      "<ROOT>/out/bash-rules.json",
+      "<ROOT>/out/srt-settings.json",
+      "<ROOT>/srt/base.jsonc",
+      "<ROOT>/srt/work.jsonc",
+      "config/hooks",
+      "~/cloud/credentials",
+      "~/notes.txt",
+      "~/secrets",
+      "~/vault/*.key"
+    ],
+    "allowWrite": [
+      ".",
+      "build",
+      "~/dev",
+      "~/scratch"
+    ]
+  },
+  "network": {
+    "allowedDomains": [
+      "*.github.com",
+      "github.com",
+      "pypi.org",
+      "registry.example.com:8443"
+    ],
+    "deniedDomains": [
+      "*.tracker.example",
+      "evil.example"
+    ],
+    "allowLocalBinding": true,
+    "allowUnixSockets": [
+      "~/run/agent.sock"
+    ],
+    "allowMachLookup": [
+      "com.example.helper"
+    ],
+    "httpProxyPort": 3128
+  }
+}

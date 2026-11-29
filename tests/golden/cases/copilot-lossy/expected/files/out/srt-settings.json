@@ -1,0 +1,38 @@
+{
+  "filesystem": {
+    "denyRead": [
+      "**/.twsrt",
+      "relative-secret",
+      "~/keys/*.pem"
+    ],
+    "denyWrite": [
+      "**/.twsrt",
+      "/**/*.lock",
+      "<ROOT>/bash/base.jsonc",
+      "<ROOT>/config.toml",
+      "<ROOT>/out/bash-rules.json",
+      "<ROOT>/out/srt-settings.json",
+      "<ROOT>/srt/base.jsonc",
+      "relative-secret",
+      "~/keys/*.pem"
+    ],
+    "allowWrite": [
+      ".",
+      ".git",
+      "~/dev"
+    ]
+  },
+  "network": {
+    "allowedDomains": [
+      "*.example.org",
+      "api.example.com:443"
+    ],
+    "deniedDomains": [
+      "bad.example.org"
+    ],
+    "allowLocalBinding": true,
+    "allowUnixSockets": [
+      "~/run/docker.sock"
+    ]
+  }
+}
