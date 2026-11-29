@@ -1218,6 +1218,17 @@ def _compile(
 
     config.policy = bridge_policy(compiled)
     config.credential_features = bridge_features(config.policy.credentials)
+    # The srt file is rendered from the policy model (plan S08); its findings
+    # reach the output with the schema-2 CLI (S14).
+    from twsrt.lib.srt import translate as translate_srt
+
+    srt_document = compiled.documents["srt"]
+    compiled.documents["srt"] = replace(
+        srt_document,
+        document=translate_srt(
+            config.policy, config.credential_features["srt"]
+        ).document,
+    )
     return config, compiled
 
 
