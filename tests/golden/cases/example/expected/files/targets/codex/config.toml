@@ -39,7 +39,7 @@ enabled = true
 "*.github.com" = "allow"
 "github.com" = "allow"
 "pypi.org" = "allow"
-"registry.example.com:8443" = "allow"
+"registry.example.com" = "allow"
 "*.tracker.example" = "deny"
 "evil.example" = "deny"
 

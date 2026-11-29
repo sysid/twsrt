@@ -124,6 +124,18 @@ class TestCopilotTable:
         assert ("host-deny-subdomains", "lossy-safe", "evil.example") in found
         assert not any(code.startswith("cidr-") for code, _, _ in found)
 
+    def test_ipv6_port_rule_is_emitted_as_the_bare_literal(
+        self, tmp_path: Path
+    ) -> None:
+        pol = policy({"network": {"deny": ["[::1]:8080"]}})
+        config = settings_config(tmp_path)
+        generator = CopilotGenerator()
+        network = user_policy(generator, pol, config)["network"]
+        assert network["blockedHosts"] == ["[::1]"]
+        found = generator.findings(pol, config)
+        [port] = [f for f in found if f.code == "host-port-all-ports"]
+        assert port.message.endswith("as [::1]")
+
     def test_local_binding_widens_and_sockets_are_skipped(self, tmp_path: Path) -> None:
         pol = policy({"network": {"localBinding": True, "unixSockets": ["~/a.sock"]}})
         found = codes(CopilotGenerator().findings(pol, settings_config(tmp_path)))
