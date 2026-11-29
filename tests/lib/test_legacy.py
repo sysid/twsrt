@@ -1,0 +1,189 @@
+"""4.x -> common schema: one converter for the bridge and `twsrt migrate`.
+
+FR-063 (srt keys without a core concept go to the extensions of every vendor
+that applied them in 4.x), FR-058 (inexpressible 4.x input fails naming the
+fragment).
+"""
+
+from pathlib import Path
+
+import pytest
+
+from twsrt.lib.compile import compile_policy
+from twsrt.lib.legacy.convert import (
+    READ_DEFAULT_FRAGMENT,
+    bridge_features,
+    convert_bash_fragment,
+    convert_srt_fragment,
+)
+from twsrt.lib.models import SourceFragment
+from twsrt.lib.policy import EnvVarCredential
+
+SOURCE = "srt/base.jsonc"
+
+
+class TestSrtFragment:
+    def test_core_concepts(self) -> None:
+        converted = convert_srt_fragment(
+            {
+                "filesystem": {
+                    "denyRead": ["~/secrets"],
+                    "denyWrite": ["**/.env"],
+                    "allowWrite": ["."],
+                },
+                "network": {
+                    "allowedDomains": ["github.com"],
+                    "deniedDomains": ["evil.example"],
+                    "allowLocalBinding": True,
+                    "allowUnixSockets": ["~/run/a.sock"],
+                    "allowAllUnixSockets": False,
+                },
+            },
+            SOURCE,
+        )
+        assert converted == {
+            "filesystem": {
+                "read": {"deny": ["~/secrets"]},
+                "write": {"deny": ["**/.env"], "allow": ["."]},
+            },
+            "network": {
+                "allow": ["github.com"],
+                "deny": ["evil.example"],
+                "localBinding": True,
+                "unixSockets": ["~/run/a.sock"],
+                "allUnixSockets": False,
+            },
+        }
+
+    def test_keys_srt_and_claude_applied_go_to_both_extensions(self) -> None:
+        converted = convert_srt_fragment(
+            {
+                "network": {"allowMachLookup": ["com.x"], "httpProxyPort": 3128},
+                "enableWeakerNetworkIsolation": True,
+                "ignoreViolations": {"*": ["/usr/bin"]},
+            },
+            SOURCE,
+        )
+        assert converted["extensions"] == {
+            "srt": {
+                "network": {"allowMachLookup": ["com.x"], "httpProxyPort": 3128},
+                "enableWeakerNetworkIsolation": True,
+                "ignoreViolations": {"*": ["/usr/bin"]},
+            },
+            "claude": {
+                "sandbox": {
+                    "network": {"allowMachLookup": ["com.x"], "httpProxyPort": 3128},
+                    "enableWeakerNetworkIsolation": True,
+                    "ignoreViolations": {"*": ["/usr/bin"]},
+                }
+            },
+        }
+
+    def test_srt_only_keys_go_to_the_srt_extension(self) -> None:
+        converted = convert_srt_fragment(
+            {"allowPty": True, "filesystem": {"allowRead": ["~/pub"]}}, SOURCE
+        )
+        assert converted == {
+            "extensions": {
+                "srt": {"allowPty": True, "filesystem": {"allowRead": ["~/pub"]}}
+            }
+        }
+
+    def test_enabled_true_is_posture_and_dropped(self) -> None:
+        assert convert_srt_fragment({"enabled": True}, SOURCE) == {}
+
+    def test_credentials_become_keyed(self) -> None:
+        converted = convert_srt_fragment(
+            {
+                "credentials": {
+                    "envVars": [
+                        {"name": "A", "mode": "deny"},
+                        {"name": "J", "mode": "mask", "injectHosts": ["j.example"]},
+                    ]
+                }
+            },
+            SOURCE,
+        )
+        assert converted["credentials"] == {
+            "envVars": {
+                "A": {"mode": "deny"},
+                "J": {"mode": "mask", "injectHosts": ["j.example"]},
+            }
+        }
+
+    @pytest.mark.parametrize(
+        ("document", "message"),
+        [
+            ({"enabled": False}, "enabled"),
+            ({"network": {"tlsTerminate": {}}}, "tlsTerminate"),
+            ({"credentials": {"files": []}}, "credentials.files"),
+            (
+                {
+                    "credentials": {
+                        "envVars": [
+                            {"name": "A", "mode": "deny"},
+                            {"name": "A", "mode": "deny"},
+                        ]
+                    }
+                },
+                "'A'",
+            ),
+            (
+                {
+                    "credentials": {
+                        "envVars": [{"name": "A", "mode": "mask", "extract": "x"}]
+                    }
+                },
+                "extract",
+            ),
+        ],
+    )
+    def test_inexpressible_input_fails_naming_the_fragment(
+        self, document: dict, message: str
+    ) -> None:
+        with pytest.raises(ValueError) as error:
+            convert_srt_fragment(document, SOURCE)
+        assert SOURCE in str(error.value) and message in str(error.value)
+
+
+def test_bash_fragment_becomes_commands() -> None:
+    assert convert_bash_fragment({"deny": ["sudo"], "ask": ["git push"]}) == {
+        "commands": {"deny": ["sudo"], "ask": ["git push"]}
+    }
+
+
+def test_converted_fragments_compile_into_the_4x_policy() -> None:
+    srt = convert_srt_fragment(
+        {
+            "filesystem": {"denyRead": ["~/s"], "allowWrite": ["."]},
+            "network": {"allowedDomains": ["j.example"]},
+            "credentials": {
+                "envVars": [{"name": "J", "mode": "mask", "injectHosts": ["j.example"]}]
+            },
+        },
+        SOURCE,
+    )
+    fragments = [
+        (SourceFragment("read-default", Path("read-default")), READ_DEFAULT_FRAGMENT),
+        (SourceFragment("srt", Path(SOURCE)), srt),
+        (
+            SourceFragment("bash", Path("bash.jsonc")),
+            convert_bash_fragment({"deny": ["sudo"]}),
+        ),
+    ]
+    policy = compile_policy("default", fragments).policy
+    assert policy.filesystem.read_default == "allow"
+    assert policy.network.mode == "allowlist"
+    assert policy.commands.deny == ("sudo",)
+    assert policy.credentials == (EnvVarCredential("J", "mask", ("j.example",)),)
+
+
+def test_bridge_features_reproduce_4x_credential_behaviour() -> None:
+    masked = (EnvVarCredential("J", "mask", ("j.example",)),)
+    features = bridge_features(masked)
+    assert features["srt"] == frozenset({"deny", "mask"})
+    assert all(
+        features[t] == frozenset()
+        for t in ("claude", "codex", "copilot", "copilot-jetbrains")
+    )
+    assert bridge_features(())["srt"] == frozenset({"deny"})
