@@ -344,8 +344,8 @@ def edit(
     Fragments are never compiled before opening, so one with a syntax error
     still opens -- that is exactly when you need an editor.
     """
-    from twsrt.lib.config import SOURCE_KINDS, load_config, source_kind_error
-    from twsrt.lib.profiles import resolve_profile
+    from twsrt.lib.legacy.config import SOURCE_KINDS, load_config, source_kind_error
+    from twsrt.lib.legacy.profiles import resolve_profile
 
     config_path: Path = ctx.obj["config_path"]
     try:
@@ -424,8 +424,8 @@ def profiles(ctx: typer.Context) -> None:
     from rich.table import Table
     from rich.text import Text
 
-    from twsrt.lib.config import load_config
-    from twsrt.lib.profiles import resolve_profile
+    from twsrt.lib.legacy.config import load_config
+    from twsrt.lib.legacy.profiles import resolve_profile
 
     try:
         config = load_config(ctx.obj["config_path"])
@@ -487,7 +487,7 @@ def doctor(
     The summary counts every level, shown or not. Exit 1 on any error.
     Writes nothing; drift is `diff`, enforcement `test`.
     """
-    from twsrt.lib.config import load_config
+    from twsrt.lib.legacy.config import load_config
     from twsrt.lib.doctor import diagnose
 
     config_path: Path = ctx.obj["config_path"]
@@ -752,7 +752,7 @@ def show(
     write for the profile. The agent does not change canonical documents, so
     it is not accepted here.
     """
-    from twsrt.lib.config import SOURCE_KINDS, source_kind_error
+    from twsrt.lib.legacy.config import SOURCE_KINDS, source_kind_error
 
     try:
         _, compiled = _compile(ctx.obj["config_path"], profile)
@@ -911,7 +911,7 @@ def test_command(
         run_probe,
         scratch_root,
     )
-    from twsrt.lib.sources import read_srt
+    from twsrt.lib.legacy.sources import read_srt
 
     try:
         config, compiled = _compile(ctx.obj["config_path"], profile)
@@ -1191,9 +1191,9 @@ def _compile(
     With twsrt_dir, canonical outputs move to its <profile> subdirectory, so
     sessions with different profiles do not overwrite each other's policy.
     """
-    from twsrt.lib.config import DEFAULT_OUTPUT_NAMES, load_config
-    from twsrt.lib.profiles import resolve_profile
-    from twsrt.lib.sources import compile_sources
+    from twsrt.lib.legacy.config import DEFAULT_OUTPUT_NAMES, load_config
+    from twsrt.lib.legacy.profiles import resolve_profile
+    from twsrt.lib.legacy.sources import compile_sources
 
     config = load_config(config_path)
     resolved = resolve_profile(config, profile_name)
@@ -1446,7 +1446,7 @@ def _resolve_editor() -> list[str]:
 
 
 def _serialize(document: dict) -> str:
-    from twsrt.lib.sources import serialize_document
+    from twsrt.lib.legacy.sources import serialize_document
 
     return serialize_document(document)
 

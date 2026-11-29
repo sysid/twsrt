@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from twsrt.lib.config import load_config
-from twsrt.lib.profiles import resolve_profile
+from twsrt.lib.legacy.config import load_config
+from twsrt.lib.legacy.profiles import resolve_profile
 
 
 def write_config(tmp_path: Path, body: str) -> Path:

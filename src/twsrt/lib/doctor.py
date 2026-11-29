@@ -22,8 +22,8 @@ from twsrt.lib.agent import GENERATORS
 from twsrt.lib.jsonc import load as load_jsonc, split_comments
 from twsrt.lib.legacy.convert import apply_bridge, generator_input
 from twsrt.lib.models import AppConfig, ResolvedProfile
-from twsrt.lib.profiles import resolve_profile
-from twsrt.lib.sources import compile_sources
+from twsrt.lib.legacy.profiles import resolve_profile
+from twsrt.lib.legacy.sources import compile_sources
 from twsrt.lib.extensions import SRT_SCHEMA_KEYS
 
 SEVERITIES = ("error", "warning", "info")
