@@ -1291,8 +1291,17 @@ def _stage_agent_files(
             assert isinstance(generator, CopilotGenerator)
             if config.copilot_output_path is not None:
                 target = config.require_target("copilot")
-                staged[target] = generator.generate_flags(compiled.rules, config) + "\n"
-            staged.update(generator.render_settings(compiled.rules, config))
+                staged[target] = (
+                    generator.generate_flags(
+                        _generator_input(generator, compiled, config), config
+                    )
+                    + "\n"
+                )
+            staged.update(
+                generator.render_settings(
+                    _generator_input(generator, compiled, config), config
+                )
+            )
         elif generator.name == "codex":
             assert isinstance(generator, CodexGenerator)
             staged.update(
@@ -1302,7 +1311,11 @@ def _stage_agent_files(
             )
         elif generator.name == "copilot-jetbrains":
             assert isinstance(generator, CopilotJetbrainsGenerator)
-            staged.update(generator.render_write_files(compiled.rules, config))
+            staged.update(
+                generator.render_write_files(
+                    _generator_input(generator, compiled, config), config
+                )
+            )
     return staged
 
 

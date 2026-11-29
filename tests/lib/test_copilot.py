@@ -6,7 +6,14 @@ from pathlib import Path
 import pytest
 
 from twsrt.lib.copilot import CopilotGenerator
-from twsrt.lib.models import Action, AppConfig, Scope, SecurityRule, Source
+from tests.lib.policies import policy
+from twsrt.lib.models import AppConfig
+
+
+def _messages(gen: CopilotGenerator, pol, config: AppConfig) -> list[str]:
+    """Finding messages and target warnings: everything a user is told."""
+    findings = [finding.message for finding in gen.findings(pol, config)]
+    return findings + gen.compatibility_warnings(pol, config)
 
 
 @pytest.fixture
@@ -23,10 +30,13 @@ class TestCopilotGeneration:
     def test_bash_deny_generates_deny_tool(
         self, gen: CopilotGenerator, config: AppConfig
     ) -> None:
-        rules = [
-            SecurityRule(Scope.EXECUTE, Action.DENY, "rm", Source.BASH_RULES),
-            SecurityRule(Scope.EXECUTE, Action.DENY, "sudo", Source.BASH_RULES),
-        ]
+        rules = policy(
+            {
+                "commands": {
+                    "deny": ["rm", "sudo"],
+                },
+            }
+        )
         output = gen.generate(rules, config)
         assert "--deny-tool 'shell(rm)'" in output
         assert "--deny-tool 'shell(sudo)'" in output
@@ -35,10 +45,15 @@ class TestCopilotGeneration:
         self, gen: CopilotGenerator, config: AppConfig
     ) -> None:
         """FR-008: allowWrite → allow-tool flags for copilot."""
-        rules = [
-            SecurityRule(Scope.WRITE, Action.ALLOW, ".", Source.SRT_FILESYSTEM),
-            SecurityRule(Scope.WRITE, Action.ALLOW, "/tmp", Source.SRT_FILESYSTEM),
-        ]
+        rules = policy(
+            {
+                "filesystem": {
+                    "write": {
+                        "allow": [".", "/tmp"],
+                    },
+                },
+            }
+        )
         output = gen.generate(rules, config)
         assert "--allow-tool 'shell'" in output
         assert "--allow-tool 'read'" in output
@@ -46,10 +61,13 @@ class TestCopilotGeneration:
         assert "--allow-tool 'write'" in output
 
     def test_one_flag_per_line(self, gen: CopilotGenerator, config: AppConfig) -> None:
-        rules = [
-            SecurityRule(Scope.EXECUTE, Action.DENY, "rm", Source.BASH_RULES),
-            SecurityRule(Scope.EXECUTE, Action.DENY, "sudo", Source.BASH_RULES),
-        ]
+        rules = policy(
+            {
+                "commands": {
+                    "deny": ["rm", "sudo"],
+                },
+            }
+        )
         output = gen.generate(rules, config)
         lines = [line for line in output.strip().split("\n") if line.strip()]
         for line in lines:
@@ -59,10 +77,13 @@ class TestCopilotGeneration:
         self, gen: CopilotGenerator, config: AppConfig
     ) -> None:
         """Each line ends with ' \\' for shell line continuation."""
-        rules = [
-            SecurityRule(Scope.EXECUTE, Action.DENY, "rm", Source.BASH_RULES),
-            SecurityRule(Scope.EXECUTE, Action.DENY, "sudo", Source.BASH_RULES),
-        ]
+        rules = policy(
+            {
+                "commands": {
+                    "deny": ["rm", "sudo"],
+                },
+            }
+        )
         output = gen.generate(rules, config)
         lines = [line for line in output.strip().split("\n") if line.strip()]
         for line in lines:
@@ -70,9 +91,13 @@ class TestCopilotGeneration:
 
     def test_no_srt_wrapper(self, gen: CopilotGenerator, config: AppConfig) -> None:
         """FR-005: no wrapper function or srt -c in output."""
-        rules = [
-            SecurityRule(Scope.EXECUTE, Action.DENY, "rm", Source.BASH_RULES),
-        ]
+        rules = policy(
+            {
+                "commands": {
+                    "deny": ["rm"],
+                },
+            }
+        )
         output = gen.generate(rules, config)
         assert "srt" not in output.lower() or "srt" in "assert"  # avoid false positive
         assert "function" not in output.lower()
@@ -81,9 +106,15 @@ class TestCopilotGeneration:
         self, gen: CopilotGenerator, config: AppConfig
     ) -> None:
         """denyRead: SRT handles at OS level, no Copilot flags."""
-        rules = [
-            SecurityRule(Scope.READ, Action.DENY, "**/.aws", Source.SRT_FILESYSTEM),
-        ]
+        rules = policy(
+            {
+                "filesystem": {
+                    "read": {
+                        "deny": ["**/.aws"],
+                    },
+                },
+            }
+        )
         output = gen.generate(rules, config)
         assert output.strip() == ""
 
@@ -91,9 +122,15 @@ class TestCopilotGeneration:
         self, gen: CopilotGenerator, config: AppConfig
     ) -> None:
         """denyWrite: SRT handles at OS level, no Copilot flags."""
-        rules = [
-            SecurityRule(Scope.WRITE, Action.DENY, "**/.env", Source.SRT_FILESYSTEM),
-        ]
+        rules = policy(
+            {
+                "filesystem": {
+                    "write": {
+                        "deny": ["**/.env"],
+                    },
+                },
+            }
+        )
         output = gen.generate(rules, config)
         assert output.strip() == ""
 
@@ -101,12 +138,13 @@ class TestCopilotGeneration:
         self, gen: CopilotGenerator, config: AppConfig
     ) -> None:
         """FR-001: NETWORK/ALLOW → --allow-url flags."""
-        rules = [
-            SecurityRule(Scope.NETWORK, Action.ALLOW, "github.com", Source.SRT_NETWORK),
-            SecurityRule(
-                Scope.NETWORK, Action.ALLOW, "*.npmjs.org", Source.SRT_NETWORK
-            ),
-        ]
+        rules = policy(
+            {
+                "network": {
+                    "allow": ["github.com", "*.npmjs.org"],
+                },
+            }
+        )
         output = gen.generate(rules, config)
         assert "--allow-url 'github.com'" in output
         assert "--allow-url '*.npmjs.org'" in output
@@ -115,10 +153,13 @@ class TestCopilotGeneration:
         self, gen: CopilotGenerator, config: AppConfig
     ) -> None:
         """FR-002: each --allow-url on its own line."""
-        rules = [
-            SecurityRule(Scope.NETWORK, Action.ALLOW, "a.com", Source.SRT_NETWORK),
-            SecurityRule(Scope.NETWORK, Action.ALLOW, "b.com", Source.SRT_NETWORK),
-        ]
+        rules = policy(
+            {
+                "network": {
+                    "allow": ["a.com", "b.com"],
+                },
+            }
+        )
         output = gen.generate(rules, config)
         lines = [line for line in output.strip().split("\n") if line.strip()]
         allow_url_lines = [ln for ln in lines if "--allow-url" in ln]
@@ -128,12 +169,13 @@ class TestCopilotGeneration:
         self, gen: CopilotGenerator, config: AppConfig
     ) -> None:
         """FR-005: NETWORK/DENY → --deny-url flags."""
-        rules = [
-            SecurityRule(Scope.NETWORK, Action.DENY, "evil.com", Source.SRT_NETWORK),
-            SecurityRule(
-                Scope.NETWORK, Action.DENY, "*.tracker.net", Source.SRT_NETWORK
-            ),
-        ]
+        rules = policy(
+            {
+                "network": {
+                    "deny": ["evil.com", "*.tracker.net"],
+                },
+            }
+        )
         output = gen.generate(rules, config)
         assert "--deny-url 'evil.com'" in output
         assert "--deny-url '*.tracker.net'" in output
@@ -142,10 +184,13 @@ class TestCopilotGeneration:
         self, gen: CopilotGenerator, config: AppConfig
     ) -> None:
         """Each --deny-url on its own line."""
-        rules = [
-            SecurityRule(Scope.NETWORK, Action.DENY, "a.com", Source.SRT_NETWORK),
-            SecurityRule(Scope.NETWORK, Action.DENY, "b.com", Source.SRT_NETWORK),
-        ]
+        rules = policy(
+            {
+                "network": {
+                    "deny": ["a.com", "b.com"],
+                },
+            }
+        )
         output = gen.generate(rules, config)
         lines = [line for line in output.strip().split("\n") if line.strip()]
         deny_url_lines = [ln for ln in lines if "--deny-url" in ln]
@@ -158,10 +203,13 @@ class TestCopilotLossyMapping:
     def test_ask_mapped_to_deny_tool(
         self, gen: CopilotGenerator, config: AppConfig
     ) -> None:
-        rules = [
-            SecurityRule(Scope.EXECUTE, Action.ASK, "git push", Source.BASH_RULES),
-            SecurityRule(Scope.EXECUTE, Action.ASK, "pip install", Source.BASH_RULES),
-        ]
+        rules = policy(
+            {
+                "commands": {
+                    "ask": ["git push", "pip install"],
+                },
+            }
+        )
         output = gen.generate(rules, config)
         assert "--deny-tool 'shell(git push)'" in output
         assert "--deny-tool 'shell(pip install)'" in output
@@ -172,12 +220,16 @@ class TestCopilotLossyMapping:
         config: AppConfig,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
-        rules = [
-            SecurityRule(Scope.EXECUTE, Action.ASK, "git push", Source.BASH_RULES),
-        ]
+        rules = policy(
+            {
+                "commands": {
+                    "ask": ["git push"],
+                },
+            }
+        )
         gen.generate(rules, config)
         captured = capsys.readouterr()
-        warnings = gen.compatibility_warnings(rules, config)
+        warnings = _messages(gen, rules, config)
 
         assert captured.out == ""
         assert captured.err == ""
@@ -188,13 +240,14 @@ def _settings_config(tmp_path: Path, **kwargs) -> AppConfig:
     return AppConfig(copilot_settings_path=tmp_path / "settings.json", **kwargs)
 
 
-def _sandbox_rules() -> list[SecurityRule]:
-    return [
-        SecurityRule(Scope.READ, Action.DENY, "/secrets", Source.SRT_FILESYSTEM),
-        SecurityRule(Scope.WRITE, Action.ALLOW, ".", Source.SRT_FILESYSTEM),
-        SecurityRule(Scope.NETWORK, Action.ALLOW, "github.com", Source.SRT_NETWORK),
-        SecurityRule(Scope.NETWORK, Action.DENY, "pastebin.com", Source.SRT_NETWORK),
-    ]
+SANDBOX_FRAGMENT = {
+    "filesystem": {"read": {"deny": ["/secrets"]}, "write": {"allow": ["."]}},
+    "network": {"allow": ["github.com"], "deny": ["pastebin.com"]},
+}
+
+
+def _sandbox_rules():
+    return policy(SANDBOX_FRAGMENT)
 
 
 class TestCopilotSettings:
@@ -288,7 +341,7 @@ class TestCopilotSettings:
         self, gen: CopilotGenerator, tmp_path: Path
     ) -> None:
         """FR-026: without copilot_output there is no flag snippet."""
-        rules = [SecurityRule(Scope.EXECUTE, Action.DENY, "rm", Source.BASH_RULES)]
+        rules = policy({"commands": {"deny": ["rm"]}})
 
         output = gen.generate(rules, _settings_config(tmp_path))
 
@@ -300,23 +353,20 @@ class TestCopilotSettings:
         """FR-026: without copilot_output no file carries --deny-tool, so the
         ask mapping must not be claimed; the gap is named instead."""
         config = _settings_config(tmp_path)
-        rules = [
-            SecurityRule(Scope.EXECUTE, Action.DENY, "rm", Source.BASH_RULES),
-            SecurityRule(Scope.EXECUTE, Action.ASK, "git push", Source.BASH_RULES),
-        ]
+        rules = policy({"commands": {"deny": ["rm"], "ask": ["git push"]}})
 
-        warnings = gen.compatibility_warnings(rules, config)
+        warnings = _messages(gen, rules, config)
 
         assert not any("--deny-tool for copilot" in w for w in warnings)
         gap = [w for w in warnings if "not enforced" in w]
-        assert len(gap) == 1
-        assert "copilot_output" in gap[0]
-        assert "rm" in gap[0] and "git push" in gap[0]
+        assert len(gap) == 2
+        assert all("copilot_output" in w for w in gap)
+        assert any("'rm'" in w for w in gap) and any("'git push'" in w for w in gap)
 
     def test_settings_only_without_shell_rules_has_no_gap_warning(
         self, gen: CopilotGenerator, tmp_path: Path
     ) -> None:
-        warnings = gen.compatibility_warnings([], _settings_config(tmp_path))
+        warnings = _messages(gen, policy(), _settings_config(tmp_path))
 
         assert not any("not enforced" in w for w in warnings)
 
@@ -326,7 +376,7 @@ class TestCopilotSettings:
         """FR-040 reaches the user through compatibility_warnings."""
         config = _settings_config(tmp_path)
 
-        warnings = gen.compatibility_warnings([], config)
+        warnings = _messages(gen, policy(), config)
 
         assert any("in-process" in w for w in warnings)
 
@@ -341,10 +391,7 @@ class TestCopilotFlagsWithSettings:
             copilot_settings_path=tmp_path / "settings.json",
             copilot_output_path=tmp_path / "copilot-flags.txt",
         )
-        rules = [
-            *_sandbox_rules(),
-            SecurityRule(Scope.EXECUTE, Action.DENY, "rm", Source.BASH_RULES),
-        ]
+        rules = policy({**SANDBOX_FRAGMENT, "commands": {"deny": ["rm"]}})
 
         flags = gen.generate_flags(rules, config)
 
@@ -427,10 +474,7 @@ class TestCopilotSettingsDiff:
     ) -> None:
         flags_path = tmp_path / "copilot-flags.txt"
         config = _settings_config(tmp_path, copilot_output_path=flags_path)
-        rules = [
-            *_sandbox_rules(),
-            SecurityRule(Scope.EXECUTE, Action.DENY, "rm", Source.BASH_RULES),
-        ]
+        rules = policy({**SANDBOX_FRAGMENT, "commands": {"deny": ["rm"]}})
         flags_path.write_text("")
         settings = tmp_path / "settings.json"
         settings.write_text(gen.render_settings(rules, config)[settings])

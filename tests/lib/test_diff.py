@@ -6,7 +6,7 @@ from pathlib import Path
 from twsrt.lib.claude import ClaudeGenerator
 from twsrt.lib.copilot import CopilotGenerator
 from tests.lib.policies import policy
-from twsrt.lib.models import Action, AppConfig, Scope, SecurityRule, Source
+from twsrt.lib.models import AppConfig
 
 
 class TestClaudeDrift:
@@ -433,9 +433,13 @@ class TestCopilotDrift:
     def test_extra_flag_detected(self, tmp_path: Path) -> None:
         """Existing flags with extra --deny-tool not in bash-rules."""
         gen = CopilotGenerator()
-        rules = [
-            SecurityRule(Scope.EXECUTE, Action.DENY, "rm", Source.BASH_RULES),
-        ]
+        rules = policy(
+            {
+                "commands": {
+                    "deny": ["rm"],
+                },
+            }
+        )
         target = tmp_path / "copilot-flags.txt"
         target.write_text("--deny-tool 'shell(rm)'\n--deny-tool 'shell(docker)'\n")
 
@@ -447,9 +451,13 @@ class TestCopilotDrift:
         """Existing flags match generated → matched=True."""
         gen = CopilotGenerator()
         config = AppConfig()
-        rules = [
-            SecurityRule(Scope.EXECUTE, Action.DENY, "rm", Source.BASH_RULES),
-        ]
+        rules = policy(
+            {
+                "commands": {
+                    "deny": ["rm"],
+                },
+            }
+        )
         output = gen.generate(rules, config)
         target = tmp_path / "copilot-flags.txt"
         target.write_text(output + "\n")
@@ -460,10 +468,13 @@ class TestCopilotDrift:
     def test_diff_detects_missing_allow_url(self, tmp_path: Path) -> None:
         """Missing --allow-url line detected as drift."""
         gen = CopilotGenerator()
-        rules = [
-            SecurityRule(Scope.NETWORK, Action.ALLOW, "github.com", Source.SRT_NETWORK),
-            SecurityRule(Scope.NETWORK, Action.ALLOW, "pypi.org", Source.SRT_NETWORK),
-        ]
+        rules = policy(
+            {
+                "network": {
+                    "allow": ["github.com", "pypi.org"],
+                },
+            }
+        )
         # Target only has one of two
         target = tmp_path / "copilot-flags.txt"
         target.write_text("--allow-url 'github.com'\n")
@@ -475,9 +486,13 @@ class TestCopilotDrift:
     def test_diff_detects_extra_allow_url(self, tmp_path: Path) -> None:
         """Extra --allow-url line not in SRT detected as drift."""
         gen = CopilotGenerator()
-        rules = [
-            SecurityRule(Scope.NETWORK, Action.ALLOW, "github.com", Source.SRT_NETWORK),
-        ]
+        rules = policy(
+            {
+                "network": {
+                    "allow": ["github.com"],
+                },
+            }
+        )
         target = tmp_path / "copilot-flags.txt"
         target.write_text("--allow-url 'github.com'\n--allow-url 'stale.com'\n")
 
@@ -488,12 +503,13 @@ class TestCopilotDrift:
     def test_diff_detects_missing_deny_url(self, tmp_path: Path) -> None:
         """Missing --deny-url line detected as drift."""
         gen = CopilotGenerator()
-        rules = [
-            SecurityRule(Scope.NETWORK, Action.DENY, "evil.com", Source.SRT_NETWORK),
-            SecurityRule(
-                Scope.NETWORK, Action.DENY, "*.tracker.net", Source.SRT_NETWORK
-            ),
-        ]
+        rules = policy(
+            {
+                "network": {
+                    "deny": ["evil.com", "*.tracker.net"],
+                },
+            }
+        )
         target = tmp_path / "copilot-flags.txt"
         target.write_text("--deny-url 'evil.com'\n")
 

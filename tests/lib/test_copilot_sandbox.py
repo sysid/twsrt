@@ -3,30 +3,47 @@
 import os
 from pathlib import Path
 
-import pytest
 
-from twsrt.lib.copilot_sandbox import build_policy
-from twsrt.lib.models import Action, AppConfig, Scope, SecurityRule, Source
+from tests.lib.policies import policy
+from twsrt.lib.copilot_sandbox import SandboxPolicy, build_policy
+from twsrt.lib.models import AppConfig
 
 HOME = str(Path.home())
 
 
-def deny_read(pattern: str) -> SecurityRule:
-    return SecurityRule(Scope.READ, Action.DENY, pattern, Source.SRT_FILESYSTEM)
+def deny_read(pattern: str) -> tuple[str, ...]:
+    return ("filesystem", "read", "deny", pattern)
 
 
-def deny_write(pattern: str) -> SecurityRule:
-    return SecurityRule(Scope.WRITE, Action.DENY, pattern, Source.SRT_FILESYSTEM)
+def deny_write(pattern: str) -> tuple[str, ...]:
+    return ("filesystem", "write", "deny", pattern)
 
 
-def allow_write(pattern: str) -> SecurityRule:
-    return SecurityRule(Scope.WRITE, Action.ALLOW, pattern, Source.SRT_FILESYSTEM)
+def allow_write(pattern: str) -> tuple[str, ...]:
+    return ("filesystem", "write", "allow", pattern)
+
+
+def build(
+    rules: list[tuple[str, ...]], config: AppConfig, fragment: dict | None = None
+) -> tuple[SandboxPolicy, list[str]]:
+    """Compile *rules* (plus *fragment*) and build the Copilot sandbox content.
+
+    Returns the sandbox and every finding message, as the user reads them.
+    """
+    document: dict = dict(fragment or {})
+    for *keys, value in rules:
+        node = document
+        for key in keys[:-1]:
+            node = node.setdefault(key, {})
+        node.setdefault(keys[-1], []).append(value)
+    sandbox, findings = build_policy(policy(document), config, "copilot")
+    return sandbox, [finding.message for finding in findings]
 
 
 class TestDeniedPaths:
     def test_deny_read_literal_becomes_absolute_denied_path(self) -> None:
         """FR-001: ~ is expanded so diffs show one unambiguous spelling."""
-        policy, _ = build_policy([deny_read("~/.ssh")], AppConfig())
+        policy, _ = build([deny_read("~/.ssh")], AppConfig())
 
         assert policy.denied == [f"{HOME}/.ssh"]
 
@@ -35,13 +52,13 @@ class TestDeniedPaths:
         secret file created later is protected without regenerating."""
         missing = "/nonexistent-twsrt-probe/.netrc"
 
-        policy, _ = build_policy([deny_read(missing)], AppConfig())
+        policy, _ = build([deny_read(missing)], AppConfig())
 
         assert policy.denied == [missing]
 
     def test_trailing_double_star_is_the_directory_itself(self) -> None:
         """FR-001: srt treats `dir/**` as `dir`; Copilot covers subtrees anyway."""
-        policy, _ = build_policy([deny_read("~/.gnupg/**")], AppConfig())
+        policy, _ = build([deny_read("~/.gnupg/**")], AppConfig())
 
         assert policy.denied == [f"{HOME}/.gnupg"]
 
@@ -49,7 +66,7 @@ class TestDeniedPaths:
 class TestReadonlyPaths:
     def test_deny_write_literal_becomes_readonly(self) -> None:
         """FR-002."""
-        policy, _ = build_policy([deny_write("~/.codex/config.toml")], AppConfig())
+        policy, _ = build([deny_write("~/.codex/config.toml")], AppConfig())
 
         assert policy.readonly == [f"{HOME}/.codex/config.toml"]
 
@@ -58,7 +75,7 @@ class TestReadonlyPaths:
         entry would re-grant read access to a denied path."""
         rules = [deny_read("~/.ssh"), deny_write("~/.ssh")]
 
-        policy, _ = build_policy(rules, AppConfig())
+        policy, _ = build(rules, AppConfig())
 
         assert policy.denied == [f"{HOME}/.ssh"]
         assert policy.readonly == []
@@ -69,13 +86,13 @@ class TestReadwritePaths:
         """FR-003."""
         rules = [allow_write("~/.cache"), allow_write("/tmp")]
 
-        policy, _ = build_policy(rules, AppConfig())
+        policy, _ = build(rules, AppConfig())
 
         assert policy.readwrite == sorted(["/tmp", f"{HOME}/.cache"])
 
     def test_allow_write_dot_switches_on_the_working_directory_grant(self) -> None:
         """FR-003: Copilot's own cwd grant replaces the relative entry."""
-        policy, _ = build_policy([allow_write(".")], AppConfig())
+        policy, _ = build([allow_write(".")], AppConfig())
 
         assert policy.add_cwd is True
         assert policy.readwrite == []
@@ -83,13 +100,13 @@ class TestReadwritePaths:
     def test_without_allow_write_dot_the_working_directory_is_not_granted(
         self,
     ) -> None:
-        policy, _ = build_policy([allow_write("/tmp")], AppConfig())
+        policy, _ = build([allow_write("/tmp")], AppConfig())
 
         assert policy.add_cwd is False
 
     def test_allow_write_dot_git_needs_no_entry(self) -> None:
         """FR-003: Copilot grants .git in a repository by itself."""
-        policy, warnings = build_policy([allow_write(".git")], AppConfig())
+        policy, warnings = build([allow_write(".git")], AppConfig())
 
         assert policy.readwrite == []
         assert not any(".git" in warning for warning in warnings)
@@ -98,7 +115,7 @@ class TestReadwritePaths:
         """FR-003: `./` and `./.git` mean `.` and `.git` to srt as well."""
         rules = [allow_write("./"), allow_write("./.git")]
 
-        policy, warnings = build_policy(rules, AppConfig())
+        policy, warnings = build(rules, AppConfig())
 
         assert policy.add_cwd is True
         assert policy.readwrite == []
@@ -106,9 +123,9 @@ class TestReadwritePaths:
 
     def test_readwrite_equal_to_a_denied_path_is_dropped_with_warning(self) -> None:
         """FR-004: the deny must win; an equal-specificity grant is ambiguous."""
-        rules = [allow_write("~/.kube"), deny_read("~/.kube")]
+        rules = [allow_write("~/.kube/**"), deny_read("~/.kube")]
 
-        policy, warnings = build_policy(rules, AppConfig())
+        policy, warnings = build(rules, AppConfig())
 
         assert policy.readwrite == []
         assert policy.denied == [f"{HOME}/.kube"]
@@ -118,9 +135,9 @@ class TestReadwritePaths:
         self,
     ) -> None:
         """FR-004."""
-        rules = [allow_write("~/.codex"), deny_write("~/.codex")]
+        rules = [allow_write("~/.codex/**"), deny_write("~/.codex")]
 
-        policy, warnings = build_policy(rules, AppConfig())
+        policy, warnings = build(rules, AppConfig())
 
         assert policy.readwrite == []
         assert policy.readonly == [f"{HOME}/.codex"]
@@ -135,7 +152,7 @@ class TestGlobs:
         (tmp_path / "vaults" / "c").mkdir(parents=True)
         pattern = f"{tmp_path}/vaults/*/envs"
 
-        policy, warnings = build_policy([deny_read(pattern)], AppConfig())
+        policy, warnings = build([deny_read(pattern)], AppConfig())
 
         assert policy.denied == [
             f"{tmp_path}/vaults/a/envs",
@@ -149,7 +166,7 @@ class TestGlobs:
         (tmp_path / "secrets" / "token").write_text("")
         (tmp_path / "secrets" / ".hidden").write_text("")
 
-        policy, _ = build_policy([deny_read(f"{tmp_path}/secrets/*")], AppConfig())
+        policy, _ = build([deny_read(f"{tmp_path}/secrets/*")], AppConfig())
 
         assert policy.denied == [
             f"{tmp_path}/secrets/.hidden",
@@ -160,9 +177,7 @@ class TestGlobs:
         """FR-005 follows FR-002 for its matches."""
         (tmp_path / "vaults" / "a" / "guarded").mkdir(parents=True)
 
-        policy, _ = build_policy(
-            [deny_write(f"{tmp_path}/vaults/*/guarded")], AppConfig()
-        )
+        policy, _ = build([deny_write(f"{tmp_path}/vaults/*/guarded")], AppConfig())
 
         assert policy.readonly == [f"{tmp_path}/vaults/a/guarded"]
 
@@ -170,12 +185,12 @@ class TestGlobs:
         """FR-005: the user must learn the pattern protects nothing today."""
         pattern = f"{tmp_path}/vaults/*/envs"
 
-        policy, warnings = build_policy([deny_read(pattern)], AppConfig())
+        policy, warnings = build([deny_read(pattern)], AppConfig())
 
         assert policy.denied == []
         assert any(pattern in w for w in warnings)
 
-    def test_unbounded_globs_and_relative_entries_are_dropped_with_one_warning(
+    def test_unbounded_globs_and_relative_entries_are_dropped_and_named(
         self,
     ) -> None:
         """FR-006: no path syntax says "this name anywhere"."""
@@ -187,14 +202,13 @@ class TestGlobs:
             deny_write("~/*.pem"),
         ]
 
-        policy, warnings = build_policy(rules, AppConfig())
+        policy, warnings = build(rules, AppConfig())
 
         assert policy.denied == []
         assert policy.readonly == []
         dropped = [w for w in warnings if "skipped" in w]
-        assert len(dropped) == 1
         for pattern in ("/**/.env", "/**/id_rsa", "**/.twsrt/**", ".git/config"):
-            assert pattern in dropped[0]
+            assert any(w.endswith(f"skipped {pattern}") for w in dropped)
 
 
 class TestDeterminism:
@@ -202,19 +216,19 @@ class TestDeterminism:
         """FR-013: stable output keeps diffs quiet."""
         rules = [deny_read("~/.ssh"), deny_read("~/.aws"), deny_read("~/.ssh")]
 
-        first, _ = build_policy(rules, AppConfig())
-        second, _ = build_policy(list(reversed(rules)), AppConfig())
+        first, _ = build(rules, AppConfig())
+        second, _ = build(list(reversed(rules)), AppConfig())
 
         assert first == second
         assert first.denied == [f"{HOME}/.aws", f"{HOME}/.ssh"]
 
 
-def allow_domain(pattern: str) -> SecurityRule:
-    return SecurityRule(Scope.NETWORK, Action.ALLOW, pattern, Source.SRT_NETWORK)
+def allow_domain(pattern: str) -> tuple[str, ...]:
+    return ("network", "allow", pattern)
 
 
-def deny_domain(pattern: str) -> SecurityRule:
-    return SecurityRule(Scope.NETWORK, Action.DENY, pattern, Source.SRT_NETWORK)
+def deny_domain(pattern: str) -> tuple[str, ...]:
+    return ("network", "deny", pattern)
 
 
 class TestNetwork:
@@ -222,26 +236,26 @@ class TestNetwork:
         """FR-007: same *.x.com strict-subdomain syntax on both sides."""
         rules = [allow_domain("github.com"), allow_domain("*.github.com")]
 
-        policy, _ = build_policy(rules, AppConfig())
+        policy, _ = build(rules, AppConfig())
 
         assert policy.allowed_hosts == ["*.github.com", "github.com"]
         assert policy.allow_outbound is True
 
     def test_port_suffix_is_removed_from_hosts_and_warned(self) -> None:
         """FR-007, FR-009: Copilot host rules take no port."""
-        rules = [allow_domain("api.example.com:8443"), deny_domain("*:22")]
+        rules = [allow_domain("api.example.com:8443"), deny_domain("e.example:22")]
 
-        policy, warnings = build_policy(rules, AppConfig())
+        policy, warnings = build(rules, AppConfig())
 
         assert policy.allowed_hosts == ["api.example.com"]
-        assert policy.blocked_hosts == ["*"]
+        assert policy.blocked_hosts == ["e.example"]
         assert any("api.example.com:8443" in w for w in warnings)
-        assert any("*:22" in w for w in warnings)
+        assert any("e.example:22" in w for w in warnings)
 
     def test_no_allowed_domains_switches_outbound_off(self) -> None:
         """FR-008: an empty Copilot allowlist means "no restriction" — the
         inverse of srt, so the empty case must turn the network off."""
-        policy, _ = build_policy([deny_domain("evil.com")], AppConfig())
+        policy, _ = build([deny_domain("evil.com")], AppConfig())
 
         assert policy.allowed_hosts == []
         assert policy.allow_outbound is False
@@ -250,7 +264,7 @@ class TestNetwork:
         """FR-009."""
         rules = [allow_domain("github.com"), deny_domain("pastebin.com")]
 
-        policy, _ = build_policy(rules, AppConfig())
+        policy, _ = build(rules, AppConfig())
 
         assert policy.blocked_hosts == ["pastebin.com"]
 
@@ -258,76 +272,42 @@ class TestNetwork:
         """FR-020: allowedUrls/deniedUrls keep the former flag values."""
         rules = [allow_domain("github.com"), deny_domain("pastebin.com")]
 
-        policy, _ = build_policy(rules, AppConfig())
+        policy, _ = build(rules, AppConfig())
 
         assert policy.allowed_urls == ["github.com"]
         assert policy.denied_urls == ["pastebin.com"]
 
     def test_local_network_is_off_without_local_binding(self) -> None:
         """FR-010: written explicitly; JetBrains defaults it to on."""
-        policy, warnings = build_policy([], AppConfig())
+        policy, warnings = build([], AppConfig())
 
         assert policy.allow_local_network is False
-        assert not any("allowLocalBinding" in w for w in warnings)
+        assert not any("localBinding" in w for w in warnings)
 
     def test_local_binding_maps_to_local_network_with_warning(self) -> None:
         """FR-010: bind-only in srt, connect-to-loopback in Copilot."""
-        config = AppConfig(network_config={"allowLocalBinding": True})
+        fragment = {"network": {"localBinding": True}}
 
-        policy, warnings = build_policy([], config)
+        policy, warnings = build([], AppConfig(), fragment)
 
         assert policy.allow_local_network is True
-        assert any("allowLocalBinding" in w for w in warnings)
+        assert any("localBinding" in w for w in warnings)
 
 
 class TestUntranslatedFieldWarnings:
-    def test_each_untranslatable_srt_field_is_named(self) -> None:
-        """FR-040: Copilot's own Seatbelt profile decides these; say so."""
-        config = AppConfig(
-            network_config={
-                "allowUnixSockets": ["/tmp"],
-                "allowMachLookup": ["com.apple.FSEvents"],
-            },
-            sandbox_config={
-                "enabled": True,
-                "enableWeakerNetworkIsolation": True,
-                "ignoreViolations": {"*": ["/usr/bin"]},
-            },
-        )
+    def test_unix_socket_grants_are_named_as_skipped(self) -> None:
+        """Copilot's own Seatbelt profile decides sockets; say so."""
+        fragment = {"network": {"unixSockets": ["/tmp/x.sock"]}}
 
-        _, warnings = build_policy([], config)
+        _, warnings = build([], AppConfig(), fragment)
 
-        untranslated = [w for w in warnings if "no equivalent" in w]
-        assert len(untranslated) == 1
-        for key in (
-            "allowUnixSockets",
-            "allowMachLookup",
-            "enableWeakerNetworkIsolation",
-            "ignoreViolations",
-        ):
-            assert key in untranslated[0]
-        assert "enabled" not in untranslated[0].split(":", 1)[1]
-        assert "com.apple.FSEvents" not in untranslated[0]
-
-    def test_no_untranslated_warning_without_such_fields(self) -> None:
-        _, warnings = build_policy([], AppConfig())
-
-        assert not any("no equivalent" in w for w in warnings)
+        assert any("/tmp/x.sock" in w and "socket" in w for w in warnings)
 
     def test_software_only_enforcement_is_always_stated(self) -> None:
         """FR-040, G1: in-process tools have no OS backstop (accepted risk)."""
-        _, warnings = build_policy([], AppConfig())
+        _, warnings = build([], AppConfig())
 
         assert any("software" in w and "in-process" in w for w in warnings)
-
-
-class TestGuards:
-    def test_disabled_canonical_sandbox_is_refused(self) -> None:
-        """FR-012: never emit a native sandbox for a policy that disables srt."""
-        config = AppConfig(sandbox_config={"enabled": False})
-
-        with pytest.raises(ValueError, match="sandbox is disabled.*Copilot"):
-            build_policy([], config)
 
 
 class TestSelfProtection:
@@ -339,7 +319,7 @@ class TestSelfProtection:
             copilot_settings_path=settings, copilot_jetbrains_xml_paths=[xml]
         )
 
-        policy, _ = build_policy([], config)
+        policy, _ = build([], config)
 
         assert policy.readonly == sorted([str(settings), str(xml)])
 
@@ -353,7 +333,7 @@ class TestSelfProtection:
         os.symlink(real_dir, link_dir)
         config = AppConfig(copilot_settings_path=link_dir / "settings.json")
 
-        policy, _ = build_policy([], config)
+        policy, _ = build([], config)
 
         assert policy.readonly == sorted(
             [str(link_dir / "settings.json"), str(real_dir / "settings.json")]
