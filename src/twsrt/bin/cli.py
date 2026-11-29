@@ -611,15 +611,14 @@ def generate(
     """
     try:
         twsrt_dir = Path.cwd().resolve() / ".twsrt" if project else None
-        if twsrt_dir is not None:
-            agent = _project_agent(agent)
+        project_generators = _project_generators(agent) if project else None
         config, compiled = _compile(ctx.obj["config_path"], profile, twsrt_dir)
         policy = compiled.policy
         if twsrt_dir is not None:
             # Not optional here: --project copies hooks from the global target.
             config.require_target("claude")
             _check_project_directory(twsrt_dir, compiled.profile_name)
-        generators = _select_generators(agent, config)
+        generators = project_generators or _select_generators(agent, config)
         log.debug(
             "Generating targets=%s write=%s",
             ",".join(generator.name for generator in generators),
@@ -1231,16 +1230,18 @@ def _locked_jetbrains_files(staged: dict[Path, str], config: AppConfig) -> list[
     ]
 
 
-def _project_agent(agent: str) -> str:
+def _project_generators(agent: str) -> list:
     """Project mode serves agents that take a settings file per launch."""
-    if agent in ("codex", "copilot", "copilot-jetbrains"):
+    from twsrt.lib.agent import GENERATORS
+
+    if agent not in ("all", "srt", "claude"):
         raise ValueError(
             f"agent {agent!r} is not supported with --project: only Claude "
             "(--settings) and srt (-s) read a per-launch settings file"
         )
     # Both files are written either way: the Claude file is launched with the
-    # srt settings of the same profile.
-    return "claude" if agent in ("all", "srt") else agent
+    # srt settings of the same profile, so both renderings' findings count.
+    return [GENERATORS["srt"], GENERATORS["claude"]]
 
 
 # Written directly into ./.twsrt by twsrt 3.x.
@@ -1291,7 +1292,6 @@ def _stage_project(
     doc/REFERENCE.md#claude-per-project-launch-premise.
     """
     from twsrt.lib.claude import selective_merge
-    from twsrt.lib.srt import SrtGenerator
 
     directory = twsrt_dir / compiled.profile_name
     base = config.require_target("claude")
@@ -1305,10 +1305,7 @@ def _stage_project(
         # The files hold absolute paths and the user's hooks: never commit them.
         twsrt_dir / ".gitignore": "*\n",
         directory / "policy.json": compiled.serialize(),
-        directory / "srt-settings.json": SrtGenerator().generate(
-            compiled.policy, config
-        )
-        + "\n",
+        directory / "srt-settings.json": rendered["srt"] + "\n",
         directory / "claude-settings.json": json.dumps(document, indent=2) + "\n",
     }
 

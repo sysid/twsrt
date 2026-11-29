@@ -116,7 +116,7 @@ is written. Each refused rule is listed (with `-w` below its target's summary li
 | Aspect | Behaviour |
 |---|---|
 | Outputs | `policy.json`, `srt-settings.json`, `claude-settings.json`; `./.twsrt/.gitignore` = `*`; stdout prints the absolute `./.twsrt/P` |
-| Targets | `all` and `srt` mean `claude` (both files are always written); `codex`, `copilot`, `copilot-jetbrains` are rejected (they read no per-launch settings file) |
+| Targets | `all`, `srt` and `claude` mean both files, so the findings of both `srt` and `claude` are reported and refuse; `codex`, `copilot`, `copilot-jetbrains` are rejected (they read no per-launch settings file) |
 | Claude target | Merged from the global `claude_settings`, which therefore must be configured |
 | Added deny | The absolute path of `./.twsrt` joins every write deny; global policy files stay denied |
 | Refused | A symlinked `./.twsrt` or `./.twsrt/P` (a cloned repository could redirect the write); 3.x files directly in `./.twsrt` (a 3.x launcher would keep loading a frozen policy). Profile names that differ only in case or Unicode normalization are already a load error |
