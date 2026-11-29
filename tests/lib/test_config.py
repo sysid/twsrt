@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from twsrt.lib.compile import compile_policy
 from twsrt.lib.config import load_config, resolve_profile
 from twsrt.lib.fidelity import AcceptList
 
@@ -100,6 +101,22 @@ class TestLoad:
             "out/srt-settings.json",
         ):
             assert str(tmp_path.resolve() / relative) in config.policy_files
+
+    def test_policy_files_from_a_parent_relative_fragment_path_compile(
+        self, tmp_path: Path
+    ) -> None:
+        """A fragment shared from a sibling directory (`../shared/x.jsonc`) must
+        not put a `..` into the write denies, which the compiler rejects."""
+        (tmp_path / "cfg").mkdir()
+        text = FULL.replace(
+            'path = "policy/base.jsonc"', 'path = "../shared/base.jsonc"'
+        )
+        config = load_config(write(tmp_path / "cfg", text))
+
+        assert str(tmp_path.resolve() / "shared/base.jsonc") in config.policy_files
+        read_default = {"filesystem": {"read": {"default": "allow"}}}
+        fragment = config.fragments["base"]
+        compile_policy("default", [(fragment, read_default)], config.policy_files)
 
 
 class TestMigrateError:
