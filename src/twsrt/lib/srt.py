@@ -19,7 +19,7 @@ from twsrt.lib.extensions import SRT_TERMINATION_KEYS, entries
 from twsrt.lib.fidelity import Finding, Fidelity
 from twsrt.lib.jsonc import read_json_object
 from twsrt.lib.models import AppConfig, DiffResult
-from twsrt.lib.policy import HostRule, Policy
+from twsrt.lib.policy import HostRule, Policy, without_port
 
 TARGET = "srt"
 # read.default deny: srt has no deny-all-reads switch, so the home directory is
@@ -142,7 +142,7 @@ def derive_termination(
     exclude: set[str] = set()
     wildcards: list[tuple[str, str]] = []
     for host in rendered_hosts(allowed):
-        name = _without_port(host)
+        name = without_port(host)
         overlapping = sorted(i for i in inject_hosts if _overlaps(name, i))
         if not overlapping:
             exclude.add(name)
@@ -307,7 +307,7 @@ def _masking_findings(
             )
         )
     # FR-115: every allowed host that is not excluded is terminated.
-    allowed = {_without_port(host) for host in rendered_hosts(policy.network.allow)}
+    allowed = {without_port(host) for host in rendered_hosts(policy.network.allow)}
     terminated = sorted(allowed - set(termination.exclude_domains))
     findings.append(
         _finding(
@@ -349,11 +349,6 @@ def _apply_extensions(
             node[key] = sorted({*node.get(key, []), *value})
         else:
             node[key] = deepcopy(value)
-
-
-def _without_port(host: str) -> str:
-    name, separator, port = host.rpartition(":")
-    return name if separator and port.isdigit() and not host.endswith("]") else host
 
 
 def _overlaps(a: str, b: str) -> bool:

@@ -14,7 +14,7 @@ from pathlib import Path
 from twsrt.lib.codex import _classify_path, _has_glob
 from twsrt.lib.fidelity import Fidelity, Finding
 from twsrt.lib.models import AppConfig
-from twsrt.lib.policy import HostRule, PathRule, Policy
+from twsrt.lib.policy import HostRule, PathRule, Policy, without_port
 from twsrt.lib.srt import rendered_hosts
 
 
@@ -145,8 +145,8 @@ def build_policy(
         readonly=sorted(readonly),
         denied=sorted(denied),
         add_cwd=add_cwd,
-        allowed_hosts=sorted({_strip_port(h) for h in allowed}),
-        blocked_hosts=sorted({_strip_port(h) for h in blocked}),
+        allowed_hosts=sorted({without_port(h) for h in allowed}),
+        blocked_hosts=sorted({without_port(h) for h in blocked}),
         # Copilot reads an empty allowlist as "no restriction"; mode off must
         # switch outbound off (FR-041).
         allow_outbound=network.mode == "allowlist",
@@ -229,7 +229,7 @@ def _hosts(rules: tuple[HostRule, ...], findings: _Findings, allow: bool) -> lis
                 Fidelity.LOSSY_UNSAFE if allow else Fidelity.LOSSY_SAFE,
                 rule.text,
                 f"Copilot host rules take no port; {rule.text} applies to every port "
-                f"as {_strip_port(rule.text)}",
+                f"as {without_port(rule.text)}",
             )
         if not allow and rule.form == "exact":
             findings.add(
@@ -244,11 +244,6 @@ def _hosts(rules: tuple[HostRule, ...], findings: _Findings, allow: bool) -> lis
 
 def _is_cidr(host: str) -> bool:
     return "/" in host
-
-
-def _strip_port(domain: str) -> str:
-    host, sep, port = domain.rpartition(":")
-    return host if sep and port.isdigit() and ":" not in host else domain
 
 
 def _strip_subtree_suffix(pattern: str) -> str:

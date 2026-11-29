@@ -261,6 +261,16 @@ class TestCodexProfileGeneration:
 
 
 class TestCodexExecutionRules:
+    def test_header_points_at_the_policy_fragments(self) -> None:
+        """Schema 2 has no bash-rules.json; commands live in the fragments."""
+        rules = policy({"commands": {"deny": ["sudo"]}})
+
+        generated = CodexGenerator().generate_rules(rules, AppConfig())
+
+        header = generated.splitlines()[0]
+        assert "bash-rules.json" not in header
+        assert "policy fragments" in header
+
     def test_generates_forbidden_rules_only(self) -> None:
         rules = policy(
             {
@@ -608,6 +618,23 @@ class TestCodexTranslationTable:
         codes = _codes(pol)
         assert ("host-port-widened", "lossy-unsafe", "r.example:8443") in codes
         assert ("host-port-all-ports", "lossy-safe", "e.example:22") in codes
+
+    def test_port_rules_are_emitted_as_the_bare_domain(self) -> None:
+        """Codex domain keys name hosts; a host:port key would match nothing."""
+        pol = policy(
+            {
+                "network": {
+                    "allow": ["r.example:8443", "**.w.example:443"],
+                    "deny": ["e.example:22"],
+                }
+            }
+        )
+        domains = _profile(pol)["permissions"]["twsrt"]["network"]["domains"]
+        assert domains == {
+            "r.example": "allow",
+            "**.w.example": "allow",
+            "e.example": "deny",
+        }
 
     def test_cidr_entries_are_dropped(self) -> None:
         pol = policy(

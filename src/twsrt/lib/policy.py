@@ -1,8 +1,9 @@
 """The vendor-neutral policy model (IR): the only contract between loading and targets.
 
 Strings from fragments are parsed here once into typed rules, so no generator
-re-parses a path or host pattern (design MD2). Every collection is a sorted
-tuple, so a Policy compares and hashes by value.
+re-parses a path or host pattern (design MD2). Every rule collection is a
+sorted tuple, so a Policy compares by value. It is not hashable: `extensions`
+holds the vendor blocks as plain dicts.
 """
 
 from __future__ import annotations
@@ -156,6 +157,12 @@ def parse_command(text: str) -> str:
     if not text.strip():
         raise ValueError(f"Invalid command {text!r}: must not be blank")
     return text
+
+
+def without_port(host: str) -> str:
+    """A host pattern as written, minus a trailing `:port` (`[::1]:80` -> `[::1]`)."""
+    name, separator, port = host.rpartition(":")
+    return name if separator and port.isdigit() and not host.endswith("]") else host
 
 
 def parse_inject_host(text: str) -> str:
