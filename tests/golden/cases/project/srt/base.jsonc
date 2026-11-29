@@ -1,0 +1,4 @@
+{
+  "filesystem": { "denyRead": ["~/secrets"], "allowWrite": ["."] },
+  "network": { "allowedDomains": ["github.com"] }
+}

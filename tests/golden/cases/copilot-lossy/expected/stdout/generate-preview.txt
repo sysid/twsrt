@@ -1,0 +1,94 @@
+--- copilot ---
+--- settings: <ROOT>/targets/copilot/settings.json (managed keys) ---
+{
+  "sandbox": {
+    "enabled": true,
+    "allowBypass": false,
+    "addCurrentWorkingDirectory": true,
+    "allowDevToolAccess": true,
+    "sandboxMcpServers": true,
+    "sandboxLspServers": true,
+    "sandboxExtensions": true,
+    "auth": {
+      "git": true,
+      "gh": true
+    },
+    "userPolicy": {
+      "filesystem": {
+        "readwritePaths": [
+          "<ROOT>/home/dev"
+        ],
+        "readonlyPaths": [
+          "<ROOT>/bash/base.jsonc",
+          "<ROOT>/config.toml",
+          "<ROOT>/out/bash-rules.json",
+          "<ROOT>/out/srt-settings.json",
+          "<ROOT>/srt/base.jsonc",
+          "<ROOT>/targets/copilot/settings.json",
+          "<ROOT>/targets/jetbrains/IntelliJIdea2026.2/options/github-copilot.xml"
+        ],
+        "deniedPaths": []
+      },
+      "network": {
+        "allowOutbound": true,
+        "allowLocalNetwork": true,
+        "allowedHosts": [
+          "*.example.org",
+          "api.example.com"
+        ],
+        "blockedHosts": [
+          "bad.example.org"
+        ]
+      },
+      "seatbelt": {
+        "keychainAccess": false
+      }
+    }
+  },
+  "allowedUrls": [
+    "*.example.org",
+    "api.example.com:443"
+  ],
+  "deniedUrls": [
+    "bad.example.org"
+  ]
+}
+--allow-tool 'shell' \
+--allow-tool 'read' \
+--allow-tool 'edit' \
+--allow-tool 'write' \
+--deny-tool 'shell(git push)' \
+--deny-tool 'shell(sudo)' \
+--- copilot-jetbrains ---
+--- jetbrains: <ROOT>/targets/jetbrains/IntelliJIdea2026.2/options/github-copilot.xml (managed options) ---
+<component name="github-copilot">
+  <option name="sandboxEnabled" value="true" />
+  <option name="sandboxAddCurrentWorkingDirectory" value="true" />
+  <option name="sandboxGitAuth" value="true" />
+  <option name="sandboxGhAuth" value="true" />
+  <option name="sandboxAllowDevToolAccess" value="true" />
+  <option name="sandboxMcpServers" value="true" />
+  <option name="sandboxAllowBypass" value="false" />
+  <option name="sandboxAllowOutboundNetwork" value="true" />
+  <option name="sandboxAllowLocalNetwork" value="true" />
+  <option name="sandboxKeychainAccess" value="false" />
+  <sandboxReadwritePaths>
+    <option value="<ROOT>/home/dev" />
+  </sandboxReadwritePaths>
+  <sandboxReadonlyPaths>
+    <option value="<ROOT>/bash/base.jsonc" />
+    <option value="<ROOT>/config.toml" />
+    <option value="<ROOT>/out/bash-rules.json" />
+    <option value="<ROOT>/out/srt-settings.json" />
+    <option value="<ROOT>/srt/base.jsonc" />
+    <option value="<ROOT>/targets/copilot/settings.json" />
+    <option value="<ROOT>/targets/jetbrains/IntelliJIdea2026.2/options/github-copilot.xml" />
+  </sandboxReadonlyPaths>
+  <sandboxAllowedHosts>
+    <option value="*.example.org" />
+    <option value="api.example.com" />
+  </sandboxAllowedHosts>
+  <sandboxBlockedHosts>
+    <option value="bad.example.org" />
+  </sandboxBlockedHosts>
+</component>

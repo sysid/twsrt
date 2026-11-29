@@ -1,0 +1,38 @@
+{
+  "sandbox": {
+    "enabled": true,
+    "allowBypass": false,
+    "addCurrentWorkingDirectory": true,
+    "allowDevToolAccess": true,
+    "sandboxMcpServers": true,
+    "sandboxLspServers": true,
+    "sandboxExtensions": true,
+    "auth": {
+      "git": true,
+      "gh": true
+    },
+    "userPolicy": {
+      "filesystem": {
+        "readwritePaths": [],
+        "readonlyPaths": [
+          "<ROOT>/config.toml",
+          "<ROOT>/out/srt-settings.json",
+          "<ROOT>/srt/base.jsonc",
+          "<ROOT>/targets/copilot/settings.json"
+        ],
+        "deniedPaths": []
+      },
+      "network": {
+        "allowOutbound": false,
+        "allowLocalNetwork": false,
+        "allowedHosts": [],
+        "blockedHosts": []
+      },
+      "seatbelt": {
+        "keychainAccess": false
+      }
+    }
+  },
+  "allowedUrls": [],
+  "deniedUrls": []
+}

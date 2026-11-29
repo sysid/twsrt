@@ -1,0 +1,4 @@
+{
+  "filesystem": { "denyRead": ["~/work/private"], "allowWrite": ["~/work"] },
+  "network": { "allowedDomains": ["*.work.example", "work.example"] }
+}

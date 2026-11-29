@@ -1,0 +1,43 @@
+<application>
+  <component name="github-copilot">
+    <option name="sandboxEnabled" value="true" />
+    <option name="sandboxAddCurrentWorkingDirectory" value="true" />
+    <option name="sandboxGitAuth" value="true" />
+    <option name="sandboxGhAuth" value="true" />
+    <option name="sandboxAllowDevToolAccess" value="true" />
+    <option name="sandboxMcpServers" value="true" />
+    <option name="sandboxAllowBypass" value="false" />
+    <option name="sandboxAllowOutboundNetwork" value="true" />
+    <option name="sandboxAllowLocalNetwork" value="true" />
+    <option name="sandboxKeychainAccess" value="false" />
+    <sandboxReadwritePaths>
+      <option value="<ROOT>/home/dev" />
+      <option value="<ROOT>/home/scratch" />
+    </sandboxReadwritePaths>
+    <sandboxReadonlyPaths>
+      <option value="<ROOT>/bash/base.jsonc" />
+      <option value="<ROOT>/config.toml" />
+      <option value="<ROOT>/home/notes.txt" />
+      <option value="<ROOT>/out/bash-rules.json" />
+      <option value="<ROOT>/out/srt-settings.json" />
+      <option value="<ROOT>/srt/base.jsonc" />
+      <option value="<ROOT>/srt/work.jsonc" />
+      <option value="<ROOT>/targets/copilot/settings.json" />
+      <option value="<ROOT>/targets/jetbrains/IntelliJIdea2026.2/options/github-copilot.xml" />
+    </sandboxReadonlyPaths>
+    <sandboxDeniedPaths>
+      <option value="<ROOT>/home/cloud/credentials" />
+      <option value="<ROOT>/home/secrets" />
+    </sandboxDeniedPaths>
+    <sandboxAllowedHosts>
+      <option value="*.github.com" />
+      <option value="github.com" />
+      <option value="pypi.org" />
+      <option value="registry.example.com" />
+    </sandboxAllowedHosts>
+    <sandboxBlockedHosts>
+      <option value="*.tracker.example" />
+      <option value="evil.example" />
+    </sandboxBlockedHosts>
+  </component>
+</application>

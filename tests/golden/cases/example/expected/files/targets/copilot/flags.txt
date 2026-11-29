@@ -1,0 +1,9 @@
+--allow-tool 'shell' \
+--allow-tool 'read' \
+--allow-tool 'edit' \
+--allow-tool 'write' \
+--deny-tool 'shell(git commit)' \
+--deny-tool 'shell(git push)' \
+--deny-tool 'shell(git push --force)' \
+--deny-tool 'shell(rm -rf)' \
+--deny-tool 'shell(sudo)' \
