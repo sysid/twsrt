@@ -280,6 +280,51 @@ class TestCliNativePaths:
         assert policy.readwrite == ["build"]
         assert not any("relative" in w for w in warnings)
 
+    def test_read_grant_of_the_writable_working_directory_is_not_emitted(
+        self,
+    ) -> None:
+        """FR-003: Copilot lets a read-only entry beat an equal or covering
+        read/write grant (S38), so `.` or `.git` in readonlyPaths would make the
+        project read-only; the cwd grant already reads them."""
+        rules = [
+            allow_write("."),
+            allow_read("."),
+            allow_read("./**"),
+            allow_read(".git"),
+            allow_read("docs"),
+        ]
+
+        policy, warnings = build(rules, AppConfig())
+
+        assert policy.add_cwd is True
+        assert policy.readonly == []
+        assert not any("skipped" in w for w in warnings)
+
+    def test_read_grant_inside_a_readwrite_path_is_not_emitted(self) -> None:
+        """FR-003: srt never lets a read grant take write access away."""
+        rules = [
+            allow_write("~/work"),
+            allow_read("~/work/docs"),
+            allow_write("build"),
+            allow_read("build/reports"),
+        ]
+
+        policy, _ = build(rules, AppConfig())
+
+        assert policy.readwrite == sorted([f"{HOME}/work", "build"])
+        assert policy.readonly == []
+
+    def test_read_grant_of_the_working_directory_stays_without_write_grant(
+        self,
+    ) -> None:
+        """FR-044: with addCurrentWorkingDirectory off, `.` is the only read grant."""
+        rules = [allow_read("."), allow_read("~/workbench")]
+
+        policy, _ = build(rules, AppConfig())
+
+        assert policy.add_cwd is False
+        assert policy.readonly == sorted([".", f"{HOME}/workbench"])
+
     def test_globs_outside_the_denied_list_are_dropped_and_named(self) -> None:
         """FR-046: Copilot silently ignores globs in read-only and read/write paths."""
         rules = [
