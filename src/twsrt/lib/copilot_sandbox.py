@@ -89,6 +89,11 @@ def build_policy(
                 "it is dropped",
             )
             continue
+        if _inside_write_grant(rule.text, add_cwd, readwrite):
+            # Copilot lets a read-only entry beat an equal or covering read/write
+            # grant (catalog B07/B10, S38); srt never lets a read grant take write
+            # away, and the write grant reads already.
+            continue
         _place(rule, readonly, findings, deny=False, cli=cli)
 
     # A read deny implies a write deny (ADR 0001); a read-only entry would
@@ -251,6 +256,21 @@ def _inside_any(path: str, denies: tuple[PathRule, ...]) -> bool:
         rule.kind == "literal"
         and expanded.startswith(os.path.expanduser(rule.text).rstrip("/") + "/")
         for rule in denies
+    )
+
+
+def _inside_write_grant(path: str, add_cwd: bool, readwrite: set[str]) -> bool:
+    pattern = _strip_subtree_suffix(path)
+    if _has_glob(pattern):
+        return False  # _place reports it
+    normalized, relative = _classify_path(pattern)
+    if relative and add_cwd:
+        return True  # `..` is rejected, so every relative path is inside the cwd
+    if not relative:
+        normalized = _absolute(normalized)
+    return any(
+        normalized == grant or normalized.startswith(grant.rstrip("/") + "/")
+        for grant in readwrite
     )
 
 
