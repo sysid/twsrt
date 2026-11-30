@@ -74,12 +74,10 @@ def build_policy(
         if rule not in fs.read_deny:  # read denies arrive as write denies too
             _place(rule, readonly, findings, deny=True, cli=cli)
     for rule in fs.write_allow:
-        if _classify_path(_strip_subtree_suffix(rule.text)) in (
-            (".", True),
-            (".git", True),
-        ):
+        path, relative = _classify(_strip_subtree_suffix(rule.text))
+        if relative and path in (".", ".git"):
             # Copilot grants the cwd (switch) and a repository's .git itself.
-            add_cwd = add_cwd or _classify_path(rule.text)[0] == "."
+            add_cwd = add_cwd or path == "."
             continue
         _place(rule, readwrite, findings, deny=False, cli=cli)
     for rule in fs.read_allow:
@@ -196,7 +194,7 @@ def _place(
     globs at every command launch; it silently ignores globs in the other lists.
     """
     pattern = _strip_subtree_suffix(rule.text)
-    normalized, relative = _classify_path(pattern)
+    normalized, relative = _classify(pattern)
     lossy = Fidelity.LOSSY_UNSAFE if deny else Fidelity.LOSSY_SAFE
     has_glob = _has_glob(pattern)
     if cli and denied_list and has_glob:
@@ -239,7 +237,9 @@ def _place(
                 f"{GLOB_MATCH_LIMIT} matches make Copilot refuse every command"
                 + home_walk,
             )
-    elif has_glob and (relative or not _is_bounded_glob(pattern)):
+    # JetBrains keeps its pre-verification codes (FR-006): `a/b/*.x` passes
+    # _is_bounded_glob and is reported below as relative, which accept entries name.
+    elif has_glob and ((relative and cli) or not _is_bounded_glob(pattern)):
         reason = (
             "Copilot ignores globs outside its denied list"
             if cli
@@ -290,11 +290,20 @@ def _expand(pattern: str) -> list[str]:
     )
 
 
+def _classify(pattern: str) -> tuple[str, bool]:
+    """_classify_path without a trailing `/` on a relative path: `docs/` is `docs`,
+    as _absolute does for absolute paths."""
+    normalized, relative = _classify_path(pattern)
+    if relative:
+        normalized = normalized.rstrip("/") or "."
+    return normalized, relative
+
+
 def _inside_write_grant(path: str, add_cwd: bool, readwrite: set[str]) -> bool:
     pattern = _strip_subtree_suffix(path)
     if _has_glob(pattern):
         return False  # _place reports it
-    normalized, relative = _classify_path(pattern)
+    normalized, relative = _classify(pattern)
     if relative and add_cwd:
         return True  # `..` is rejected, so every relative path is inside the cwd
     if not relative:

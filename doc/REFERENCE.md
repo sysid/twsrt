@@ -826,7 +826,7 @@ One policy builder (`src/twsrt/lib/copilot_sandbox.py`) feeds two targets
 ([ADR 0009](adr/0009-copilot-native-sandbox.md)): `copilot` merges keys into
 `~/.copilot/settings.json`, `copilot-jetbrains` merges options into each
 `github-copilot.xml`. Paths are emitted absolute (`~` expanded, one trailing `/**` removed),
-except cwd-relative entries for the CLI, which keep their spelling (leading `./` removed) because
+except cwd-relative entries for the CLI, which keep their spelling (leading `./` and trailing `/` removed) because
 Copilot anchors them at the session cwd; lists are deduplicated and sorted.
 
 | Policy | `settings.json` | `github-copilot.xml` |
@@ -835,6 +835,7 @@ Copilot anchors them at the session cwd; lists are deduplicated and sorted.
 | `write.deny` literal, not also `read.deny` | `…readonlyPaths` | `<sandboxReadonlyPaths>` |
 | `read.allow` literal outside a deny | `…readonlyPaths` | `<sandboxReadonlyPaths>` |
 | `read.allow` inside a deny | dropped (`lossy-safe`, the deny wins) | same |
+| `read.allow` or `write.allow` inside a deny glob | emitted without a finding; Copilot lets the deny win, so the grant has no effect (known gap: twsrt compares deny globs by string) | bounded deny globs are expanded first; a grant equal to a match is reported, one below a match is not |
 | `read.allow` equal to or inside a `write.allow` (any relative path once `.` is writable) | nothing: the write grant reads already, and Copilot would let the read-only entry take write away | same |
 | `write.allow` literal | `…readwritePaths` (dropped, `lossy-safe`, if equal to a deny) | `<sandboxReadwritePaths>` |
 | `write.allow` `.` / `.git` | `addCurrentWorkingDirectory: true` / nothing (granted natively) | `sandboxAddCurrentWorkingDirectory` |

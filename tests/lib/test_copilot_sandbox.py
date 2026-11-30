@@ -118,9 +118,17 @@ class TestReadwritePaths:
         assert policy.readwrite == []
         assert not any(".git" in warning for warning in warnings)
 
+    def test_subtree_spelling_counts_as_the_working_directory(self) -> None:
+        """FR-003: srt reads `./**` as `.`; without the switch the project is not
+        writable and nothing says so."""
+        policy, _ = build([allow_write("./**")], AppConfig())
+
+        assert policy.add_cwd is True
+        assert policy.readwrite == []
+
     def test_dot_slash_spellings_count_as_the_working_directory(self) -> None:
         """FR-003: `./` and `./.git` mean `.` and `.git` to srt as well."""
-        rules = [allow_write("./"), allow_write("./.git")]
+        rules = [allow_write("./"), allow_write("./.git"), allow_write(".git/")]
 
         policy, warnings = build(rules, AppConfig())
 
@@ -218,6 +226,20 @@ class TestGlobs:
         dropped = [w for w in warnings if "skipped" in w]
         for pattern in ("/**/.env", "/**/id_rsa", "**/.twsrt/**", ".git/config"):
             assert any(w.endswith(f"skipped {pattern}") for w in dropped)
+
+    def test_jetbrains_reports_relative_glob_below_literals_as_relative(
+        self,
+    ) -> None:
+        """FR-006: JetBrains findings stay as before the CLI verification, so
+        existing `path-relative-dropped` accept entries keep matching."""
+        _, warnings = build(
+            [deny_write("config/app/*.toml")], AppConfig(), target="copilot-jetbrains"
+        )
+
+        assert any(
+            "cwd-relative" in w and w.endswith("skipped config/app/*.toml")
+            for w in warnings
+        )
 
 
 class TestCliNativePaths:
@@ -375,6 +397,18 @@ class TestCliNativePaths:
 
         assert policy.add_cwd is False
         assert policy.readonly == sorted([".", f"{HOME}/workbench"])
+
+    def test_relative_entries_lose_a_trailing_slash(self) -> None:
+        """FR-044: `secret/` and `secret` are one path, so the deny must still
+        override the equal grant with a warning."""
+        rules = [deny_read("secret/"), allow_write("secret"), allow_read("docs/")]
+
+        policy, warnings = build(rules, AppConfig())
+
+        assert policy.denied == ["secret"]
+        assert policy.readwrite == []
+        assert policy.readonly == ["docs"]
+        assert any("secret" in w and "read/write" in w for w in warnings)
 
     def test_globs_outside_the_denied_list_are_dropped_and_named(self) -> None:
         """FR-046: Copilot silently ignores globs in read-only and read/write paths."""
