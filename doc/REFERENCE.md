@@ -838,7 +838,8 @@ Copilot anchors them at the session cwd; lists are deduplicated and sorted.
 | `read.allow` equal to or inside a `write.allow` (any relative path once `.` is writable) | nothing: the write grant reads already, and Copilot would let the read-only entry take write away | same |
 | `write.allow` literal | `…readwritePaths` (dropped, `lossy-safe`, if equal to a deny) | `<sandboxReadwritePaths>` |
 | `write.allow` `.` / `.git` | `addCurrentWorkingDirectory: true` / nothing (granted natively) | `sandboxAddCurrentWorkingDirectory` |
-| `read.deny` glob, relative or below a literal directory (`**/x`, `~/x/**/y`) | `deniedPaths` unexpanded; Copilot expands it at each command launch (`approx` `path-glob-per-launch`: a match created during a command stays readable; over 100 matches, unreadable directories included, make Copilot refuse every command) | as the next two rows |
+| `read.deny` glob, relative or below a literal directory (`**/x`, `~/x/**/y`) | `deniedPaths` unexpanded; Copilot expands it at each command launch (`approx` `path-glob-per-launch`: a match created during a command stays readable; over 100 matches, unreadable directories included, make Copilot refuse every command; a relative glob starting with a wildcard does so in a session started in `~` or `/`) | as the rows below |
+| `read.deny` glob below a literal directory that matches over 100 paths at generate time | the matches, expanded as a snapshot (`approx` `path-glob-snapshot`), so Copilot keeps running | as the rows below |
 | `read.deny` glob without a literal below `/` or `~` (`/**/x`, `~/**/x`) | dropped, `lossy-unsafe` (Copilot would refuse every command) | same |
 | other glob below a fixed prefix (`~/x/*/y`) | expanded at generate time (`approx` snapshot); Copilot ignores globs in `readonlyPaths`/`readwritePaths` | same, for `read.deny` too |
 | other globs | dropped: `lossy-unsafe` for denies, `lossy-safe` for grants | same |
