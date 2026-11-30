@@ -18,6 +18,9 @@ from twsrt.lib.policy import HostRule, PathRule, Policy, without_port
 from twsrt.lib.srt import rendered_hosts
 
 
+# Copilot refuses every command once a denied glob matches more (catalog B09).
+GLOB_MATCH_LIMIT = 100
+
 SOFTWARE_ONLY_WARNING = (
     "Copilot confines shell, MCP and LSP processes at OS level; its in-process "
     "file tools and web fetch are checked in software only (ADR 0009)"
@@ -197,23 +200,44 @@ def _place(
     lossy = Fidelity.LOSSY_UNSAFE if deny else Fidelity.LOSSY_SAFE
     has_glob = _has_glob(pattern)
     if cli and denied_list and has_glob:
-        if relative or _literal_below_root(pattern):
-            bucket.add(normalized if relative else _absolute(pattern))
-            findings.add(
-                "path-glob-per-launch",
-                Fidelity.APPROX,
-                rule.text,
-                f"Copilot expands {rule.text} at each command launch: a match "
-                "created during a command stays readable, and more than 100 "
-                "matches make Copilot refuse every command",
-            )
-        else:
+        if not (relative or _literal_below_root(pattern)):
             findings.add(
                 "path-glob-dropped",
                 lossy,
                 rule.text,
                 "Copilot walks the whole tree for a glob without a literal directory "
                 "below / or ~ and then refuses every command; skipped " + rule.text,
+            )
+        elif not relative and len(matches := _expand(pattern)) > GLOB_MATCH_LIMIT:
+            # ponytail: the count is a lower bound. Python's glob is case-sensitive
+            # and reads directories Copilot counts as matches when it cannot;
+            # such a glob still passes and only gets the runtime warning below.
+            bucket.update(matches)
+            findings.add(
+                "path-glob-snapshot",
+                Fidelity.APPROX,
+                rule.text,
+                f"Copilot refuses every command when a denied glob matches more than "
+                f"{GLOB_MATCH_LIMIT} paths: {rule.text} matches {len(matches)}, "
+                "expanded to them as a snapshot; regenerate when they change",
+            )
+        else:
+            # A leading wildcard is anchored wherever the session starts (S36).
+            home_walk = (
+                "; a session started in ~ or / walks the whole tree and refuses "
+                "every command"
+                if relative and _has_glob(Path(normalized).parts[0])
+                else ""
+            )
+            bucket.add(normalized if relative else _absolute(pattern))
+            findings.add(
+                "path-glob-per-launch",
+                Fidelity.APPROX,
+                rule.text,
+                f"Copilot expands {rule.text} at each command launch: a match "
+                "created during a command stays readable, and more than "
+                f"{GLOB_MATCH_LIMIT} matches make Copilot refuse every command"
+                + home_walk,
             )
     elif has_glob and (relative or not _is_bounded_glob(pattern)):
         reason = (
@@ -237,8 +261,7 @@ def _place(
     elif not has_glob:
         bucket.add(_absolute(pattern))
     else:
-        # srt's `*` matches dot-entries; glob's does not by default.
-        matches = sorted(glob.glob(os.path.expanduser(pattern), include_hidden=True))
+        matches = _expand(pattern)
         bucket.update(matches)
         findings.add(
             "path-glob-snapshot",
@@ -256,6 +279,14 @@ def _inside_any(path: str, denies: tuple[PathRule, ...]) -> bool:
         rule.kind == "literal"
         and expanded.startswith(os.path.expanduser(rule.text).rstrip("/") + "/")
         for rule in denies
+    )
+
+
+def _expand(pattern: str) -> list[str]:
+    """The paths *pattern* matches now; srt's `*` matches dot-entries, glob's does
+    not by default."""
+    return sorted(
+        glob.glob(os.path.expanduser(pattern), recursive=True, include_hidden=True)
     )
 
 

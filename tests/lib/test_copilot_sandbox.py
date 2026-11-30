@@ -233,6 +233,57 @@ class TestCliNativePaths:
             for w in warnings
         )
 
+    def test_relative_deny_glob_starting_with_a_wildcard_names_the_home_walk(
+        self,
+    ) -> None:
+        """FR-043: kept (a dropped deny fails open), but a session started in ~
+        or / turns `**/x` into a whole-tree walk that refuses every command."""
+        policy, warnings = build([deny_read("**/vault.key")], AppConfig())
+
+        assert policy.denied == ["**/vault.key"]
+        assert any("**/vault.key" in w and "started in ~ or /" in w for w in warnings)
+
+    def test_relative_deny_glob_below_a_literal_directory_has_no_home_walk_note(
+        self,
+    ) -> None:
+        """FR-043: `config/**/x` stays below config/ wherever the session starts."""
+        policy, warnings = build([deny_read("config/**/vault.key")], AppConfig())
+
+        assert policy.denied == ["config/**/vault.key"]
+        assert not any("started in" in w for w in warnings)
+
+    def test_absolute_deny_glob_at_the_match_limit_is_passed_unexpanded(
+        self, tmp_path: Path
+    ) -> None:
+        """FR-043: Copilot accepts up to 100 matches per denied glob."""
+        for index in range(100):
+            repo = tmp_path / "repos" / f"r{index}"
+            repo.mkdir(parents=True)
+            (repo / "vault.key").write_text("fake")
+        pattern = f"{tmp_path}/repos/**/vault.key"
+
+        policy, _ = build([deny_read(pattern)], AppConfig())
+
+        assert policy.denied == [pattern]
+
+    def test_absolute_deny_glob_over_the_match_limit_is_expanded_as_snapshot(
+        self, tmp_path: Path
+    ) -> None:
+        """FR-043: above 100 matches Copilot refuses every command, so the matches
+        that exist now are denied as literal paths instead."""
+        for index in range(101):
+            repo = tmp_path / "repos" / f"r{index}"
+            repo.mkdir(parents=True)
+            (repo / "vault.key").write_text("fake")
+        pattern = f"{tmp_path}/repos/**/vault.key"
+
+        policy, warnings = build([deny_read(pattern)], AppConfig())
+
+        assert len(policy.denied) == 101
+        assert f"{tmp_path}/repos/r0/vault.key" in policy.denied
+        assert pattern not in policy.denied
+        assert any(pattern in w and "101" in w and "snapshot" in w for w in warnings)
+
     def test_bounded_absolute_deny_glob_is_passed_unexpanded(
         self, tmp_path: Path
     ) -> None:
