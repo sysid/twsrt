@@ -26,7 +26,10 @@ SOFTWARE_ONLY_WARNING = (
 
 @dataclass(frozen=True)
 class SandboxPolicy:
-    """Copilot sandbox content; every path list is absolute, deduplicated, sorted."""
+    """Copilot sandbox content; every path list is deduplicated and sorted.
+
+    Entries are absolute, except cwd-relative ones and deny globs for the CLI (FR-043/FR-044).
+    """
 
     readwrite: list[str] = field(default_factory=list)
     readonly: list[str] = field(default_factory=list)
@@ -47,6 +50,8 @@ def build_policy(
     """Translate the policy into Copilot's sandbox content plus findings for *target*."""
     findings = _Findings(target)
     fs = policy.filesystem
+    # Verified for the CLI only (catalog S36/S37); JetBrains keeps FR-005/FR-006.
+    cli = target == "copilot"
     denied: set[str] = set()
     readonly: set[str] = set()
     readwrite: set[str] = set()
@@ -61,10 +66,10 @@ def build_policy(
             "read-all switch",
         )
     for rule in fs.read_deny:
-        _place(rule, denied, findings, deny=True)
+        _place(rule, denied, findings, deny=True, cli=cli, denied_list=True)
     for rule in fs.write_deny:
         if rule not in fs.read_deny:  # read denies arrive as write denies too
-            _place(rule, readonly, findings, deny=True)
+            _place(rule, readonly, findings, deny=True, cli=cli)
     for rule in fs.write_allow:
         if _classify_path(_strip_subtree_suffix(rule.text)) in (
             (".", True),
@@ -73,7 +78,7 @@ def build_policy(
             # Copilot grants the cwd (switch) and a repository's .git itself.
             add_cwd = add_cwd or _classify_path(rule.text)[0] == "."
             continue
-        _place(rule, readwrite, findings, deny=False)
+        _place(rule, readwrite, findings, deny=False, cli=cli)
     for rule in fs.read_allow:
         if _inside_any(rule.text, fs.read_deny):
             findings.add(
@@ -84,7 +89,7 @@ def build_policy(
                 "it is dropped",
             )
             continue
-        _place(rule, readonly, findings, deny=False)
+        _place(rule, readonly, findings, deny=False, cli=cli)
 
     # A read deny implies a write deny (ADR 0001); a read-only entry would
     # re-grant read.
@@ -169,25 +174,62 @@ class _Findings:
             self.items.append(Finding(self.target, code, fidelity, rule, message))
 
 
-def _place(rule: PathRule, bucket: set[str], findings: _Findings, deny: bool) -> None:
+def _place(
+    rule: PathRule,
+    bucket: set[str],
+    findings: _Findings,
+    deny: bool,
+    cli: bool,
+    denied_list: bool = False,
+) -> None:
+    """Add *rule* to *bucket* in a form Copilot honours, or report why not.
+
+    The CLI resolves relative entries at the session cwd and expands deniedPaths
+    globs at every command launch; it silently ignores globs in the other lists.
+    """
     pattern = _strip_subtree_suffix(rule.text)
-    _, relative = _classify_path(pattern)
+    normalized, relative = _classify_path(pattern)
     lossy = Fidelity.LOSSY_UNSAFE if deny else Fidelity.LOSSY_SAFE
-    if _has_glob(pattern) and not _is_bounded_glob(pattern):
-        findings.add(
-            "path-glob-dropped",
-            lossy,
-            rule.text,
-            "Copilot paths have no unbounded wildcards; skipped " + rule.text,
+    has_glob = _has_glob(pattern)
+    if cli and denied_list and has_glob:
+        if relative or _literal_below_root(pattern):
+            bucket.add(normalized if relative else _absolute(pattern))
+            findings.add(
+                "path-glob-per-launch",
+                Fidelity.APPROX,
+                rule.text,
+                f"Copilot expands {rule.text} at each command launch: a match "
+                "created during a command stays readable, and more than 100 "
+                "matches make Copilot refuse every command",
+            )
+        else:
+            findings.add(
+                "path-glob-dropped",
+                lossy,
+                rule.text,
+                "Copilot walks the whole tree for a glob without a literal directory "
+                "below / or ~ and then refuses every command; skipped " + rule.text,
+            )
+    elif has_glob and (relative or not _is_bounded_glob(pattern)):
+        reason = (
+            "Copilot ignores globs outside its denied list"
+            if cli
+            else "Copilot paths have no unbounded wildcards"
         )
+        findings.add(
+            "path-glob-dropped", lossy, rule.text, f"{reason}; skipped {rule.text}"
+        )
+    elif relative and cli:
+        bucket.add(normalized)
     elif relative:
         findings.add(
             "path-relative-dropped" if deny else "path-allow-skipped",
             lossy,
             rule.text,
-            "Copilot paths have no cwd-relative form; skipped " + rule.text,
+            "twsrt emits no cwd-relative path for Copilot in JetBrains (anchor "
+            "unverified); skipped " + rule.text,
         )
-    elif not _has_glob(pattern):
+    elif not has_glob:
         bucket.add(_absolute(pattern))
     else:
         # srt's `*` matches dot-entries; glob's does not by default.
@@ -258,13 +300,21 @@ def _absolute(pattern: str) -> str:
 
 
 def _is_bounded_glob(pattern: str) -> bool:
-    """A wildcard below at least one literal component under `/` or `~`.
+    """A `**`-free wildcard below at least one literal component under `/` or `~`.
 
     ponytail: expansion is a generate-time snapshot; new matches stay unprotected
     until the next `generate -w` (warned).
     """
-    if "**" in pattern:
-        return False
+    return "**" not in pattern and _literal_below_root(pattern)
+
+
+def _literal_below_root(pattern: str) -> bool:
+    """At least one literal component below `/` or `~` before the first wildcard.
+
+    ponytail: a shallow prefix such as `/Users/**/x` passes, yet Copilot may still
+    meet unreadable directories there and refuse every command; only `/` and `~`
+    themselves are known to (catalog S36).
+    """
     parts = Path(pattern).parts
     literal_below_root = 0
     for part in parts[1:]:  # parts[0] is "/" or "~"

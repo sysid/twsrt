@@ -7,7 +7,8 @@
   `src/twsrt/lib/copilot.py` (settings.json + flags), `src/twsrt/lib/copilot_jetbrains.py`
   (github-copilot.xml), `src/twsrt/bin/cli.py` (staging, lock skip)
 - **Amended by:** ADR 0011 (credentials: `--secret-env-vars` and `sandbox.credentials`), ADR 0012
-  (translations reported as findings; JetBrains command rules are `lossy-unsafe`)
+  (translations reported as findings; JetBrains command rules are `lossy-unsafe`); in place
+  2026-11-30 (CLI: native deny globs and cwd-relative paths, design FR-043–FR-046)
 - **Related:** ADR 0001 (`denyRead` ⇒ `denyWrite`), ADR 0004 (per-project policy), ADR 0008
   (policy files write-denied); research `thoughts/research/2026-11-23-copilot-native-sandbox-cli-intellij.md`
   (probe evidence, §7.3–7.4)
@@ -33,7 +34,7 @@ The native model differs from SRT:
 |---|---|---|
 | Confined | whole agent process | child processes (shell, local MCP/LSP); in-process file tools and web fetch are checked in software only |
 | Read | read-all minus `denyRead` | deny-by-default allowlist plus automatic grants |
-| Paths | literal, `~`, cwd-relative, globs | absolute or `~` literal; no globs, no cwd-relative |
+| Paths | literal, `~`, cwd-relative, globs | absolute or `~` literal; no globs, no cwd-relative (amended 2026-11-30: the CLI ≥1.0.106 anchors relative entries at the session cwd and expands `deniedPaths` globs itself) |
 | Empty host allowlist | no network | no restriction |
 
 Probes against Copilot CLI 1.0.114 on macOS (research §7.3) showed that the native sandbox
@@ -56,6 +57,8 @@ dev-tool grants, and `deniedUrls` blocks the web-fetch tool.
    |---|---|
    | `denyRead` literal | `deniedPaths`, absolute, **including non-existent paths** (not created on macOS) |
    | `denyRead` glob with a concrete prefix | expanded at generate time, warned as a snapshot |
+   | CLI, amended 2026-11-30: `denyRead` glob, relative or below a literal directory | `deniedPaths` unexpanded, Copilot expands it at each launch (`approx` `path-glob-per-launch`) |
+   | CLI, amended 2026-11-30: cwd-relative literal (any list) | kept relative; Copilot anchors it at the session cwd |
    | `allowWrite` `.` / `.git` | automatic grants (`addCurrentWorkingDirectory`) |
    | `allowWrite` literal | `readwritePaths` |
    | `denyWrite` literal not implied by `denyRead` | `readonlyPaths` (more specific path wins) |
@@ -72,6 +75,12 @@ dev-tool grants, and `deniedUrls` blocks the web-fetch tool.
    `allowMachLookup`, `enableWeakerNetworkIsolation`, `ignoreViolations` (`allowPty` never
    reaches the generators: the canonical compile drops it).
    No repository enumeration to approximate them.
+   Amended 2026-11-30 for the CLI, from catalog verification runs on Copilot 1.0.117 (macOS):
+   relative and prefixed deny globs and cwd-relative literals are now translated (rows above).
+   Still not translated: deny globs with no literal below `/` or `~` (`/**/x`, `~/**/x`),
+   because more than 100 matches (unreadable directories count) make Copilot refuse every
+   command; globs in `denyWrite` and grants, because Copilot silently ignores globs outside
+   `deniedPaths`. JetBrains keeps the original rule until a JetBrains run verifies it.
 5. **Ownership and writes.** Only the owned part is merged and diffed; foreign keys and
    options are preserved. twsrt owns `allowedUrls` fully: URLs approved permanently inside
    Copilot are drift. An IntelliJ file whose IDE holds `<config>/.lock` is skipped with a
@@ -110,7 +119,8 @@ dev-tool grants, and `deniedUrls` blocks the web-fetch tool.
 | Risk | Mitigation |
 |---|---|
 | In-process file tools and web fetch have no OS backstop | Accepted (decision 1); `deniedPaths` and `deniedUrls` keep the software check fully informed |
-| Secret-file and CI-file globs are lost: `.env`, `*.pem`, `id_rsa`, `Jenkinsfile`, … are writable in write roots | Warned on every `generate` |
+| Secret-file and CI-file globs are lost: `.env`, `*.pem`, `id_rsa`, `Jenkinsfile`, … are writable in write roots | Warned on every `generate`. Amended 2026-11-30: the CLI now denies relative `**/x` read globs natively (read and write), but only below the session cwd and as a per-command snapshot |
+| Amended 2026-11-30: a native deny glob with more than 100 matches in the session cwd makes Copilot refuse every sandboxed command | `path-glob-per-launch` says so on every `generate`; narrow the glob |
 | `.twsrt` per-project policy is writable by the agent (weakens ADR 0008 for Copilot) | Warned; per-project policy does not apply to Copilot anyway |
 | IntelliJ renderer depends on the plugin's undocumented XML format | `diff` detects drift; reverse-engineering notes in the research doc |
 | IntelliJ has no URL rules: web fetch is unrestricted in the IDE | Warned |
