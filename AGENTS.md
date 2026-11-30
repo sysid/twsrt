@@ -46,5 +46,10 @@ enforcement gap → `SECURITY_CONCEPT.md`. Tests cite FR ids from `thoughts/desi
 - Tests cannot create sandbox-denied names (`.env`, `.ssh`, …): use neutral names in new tests.
   `test_probe.py::…::test_directory_rule_probes_first_regular_file_inside` fails in the sandbox
   only for this reason.
+- `twsrt test` creates its scratch dir `.twsrt-test-*` in the first `allowWrite` directory, else
+  the cwd (`probe.scratch_root`); in the tests that is the cwd, so the CLI tests in
+  `tests/bin/test_cli_test.py` and `test_cli_schema2.py` (16) fail when the repo root is not
+  writable, as in an agent session started in a subdirectory. CI is the reference
+  (`make lint ty test`).
 - `sed` here is GNU (`sed -i` takes no `''`).
 <!-- MANUAL ADDITIONS END -->
