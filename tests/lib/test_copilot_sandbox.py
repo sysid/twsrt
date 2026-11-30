@@ -23,8 +23,15 @@ def allow_write(pattern: str) -> tuple[str, ...]:
     return ("filesystem", "write", "allow", pattern)
 
 
+def allow_read(pattern: str) -> tuple[str, ...]:
+    return ("filesystem", "read", "allow", pattern)
+
+
 def build(
-    rules: list[tuple[str, ...]], config: AppConfig, fragment: dict | None = None
+    rules: list[tuple[str, ...]],
+    config: AppConfig,
+    fragment: dict | None = None,
+    target: str = "copilot",
 ) -> tuple[SandboxPolicy, list[str]]:
     """Compile *rules* (plus *fragment*) and build the Copilot sandbox content.
 
@@ -36,7 +43,7 @@ def build(
         for key in keys[:-1]:
             node = node.setdefault(key, {})
         node.setdefault(keys[-1], []).append(value)
-    sandbox, findings = build_policy(policy(document), config, "copilot")
+    sandbox, findings = build_policy(policy(document), config, target)
     return sandbox, [finding.message for finding in findings]
 
 
@@ -152,7 +159,9 @@ class TestGlobs:
         (tmp_path / "vaults" / "c").mkdir(parents=True)
         pattern = f"{tmp_path}/vaults/*/envs"
 
-        policy, warnings = build([deny_read(pattern)], AppConfig())
+        policy, warnings = build(
+            [deny_read(pattern)], AppConfig(), target="copilot-jetbrains"
+        )
 
         assert policy.denied == [
             f"{tmp_path}/vaults/a/envs",
@@ -161,14 +170,14 @@ class TestGlobs:
         assert any(pattern in w and "snapshot" in w for w in warnings)
 
     def test_bounded_glob_expansion_includes_dot_entries(self, tmp_path: Path) -> None:
-        """FR-005: srt's `*` matches dotfiles, so `secrets/*` must deny `.hidden`."""
+        """FR-005: srt's `*` matches dotfiles, so `secrets/*` must protect `.hidden`."""
         (tmp_path / "secrets").mkdir()
         (tmp_path / "secrets" / "token").write_text("")
         (tmp_path / "secrets" / ".hidden").write_text("")
 
-        policy, _ = build([deny_read(f"{tmp_path}/secrets/*")], AppConfig())
+        policy, _ = build([deny_write(f"{tmp_path}/secrets/*")], AppConfig())
 
-        assert policy.denied == [
+        assert policy.readonly == [
             f"{tmp_path}/secrets/.hidden",
             f"{tmp_path}/secrets/token",
         ]
@@ -185,15 +194,15 @@ class TestGlobs:
         """FR-005: the user must learn the pattern protects nothing today."""
         pattern = f"{tmp_path}/vaults/*/envs"
 
-        policy, warnings = build([deny_read(pattern)], AppConfig())
+        policy, warnings = build(
+            [deny_read(pattern)], AppConfig(), target="copilot-jetbrains"
+        )
 
         assert policy.denied == []
         assert any(pattern in w for w in warnings)
 
-    def test_unbounded_globs_and_relative_entries_are_dropped_and_named(
-        self,
-    ) -> None:
-        """FR-006: no path syntax says "this name anywhere"."""
+    def test_jetbrains_drops_unbounded_globs_and_relative_entries(self) -> None:
+        """FR-006 stays for JetBrains until a JetBrains run verifies native globs."""
         rules = [
             deny_write("/**/.env"),
             deny_write("/**/id_rsa"),
@@ -202,13 +211,92 @@ class TestGlobs:
             deny_write("~/*.pem"),
         ]
 
-        policy, warnings = build(rules, AppConfig())
+        policy, warnings = build(rules, AppConfig(), target="copilot-jetbrains")
 
         assert policy.denied == []
         assert policy.readonly == []
         dropped = [w for w in warnings if "skipped" in w]
         for pattern in ("/**/.env", "/**/id_rsa", "**/.twsrt/**", ".git/config"):
             assert any(w.endswith(f"skipped {pattern}") for w in dropped)
+
+
+class TestCliNativePaths:
+    """Copilot CLI expands deny globs and anchors relative paths itself (S36, S37)."""
+
+    def test_relative_deny_glob_is_passed_through(self) -> None:
+        """FR-043: Copilot anchors `**/x` at the session cwd and expands it per launch."""
+        policy, warnings = build([deny_read("./**/secret.pem")], AppConfig())
+
+        assert policy.denied == ["**/secret.pem"]
+        assert any(
+            "**/secret.pem" in w and "every command" in w and "100" in w
+            for w in warnings
+        )
+
+    def test_bounded_absolute_deny_glob_is_passed_unexpanded(
+        self, tmp_path: Path
+    ) -> None:
+        """FR-043: a new match is denied at the next command, not at the next generate."""
+        (tmp_path / "vaults" / "a" / "envs").mkdir(parents=True)
+        pattern = f"{tmp_path}/vaults/**/envs"
+
+        policy, _ = build([deny_read(pattern)], AppConfig())
+
+        assert policy.denied == [pattern]
+
+    def test_tilde_deny_glob_is_passed_with_home_expanded(self) -> None:
+        """FR-043: `~` follows FR-001."""
+        policy, _ = build([deny_read("~/vault/*.key")], AppConfig())
+
+        assert policy.denied == [f"{HOME}/vault/*.key"]
+
+    def test_root_wide_deny_globs_are_dropped_and_named(self) -> None:
+        """FR-045: Copilot would walk / or ~ and refuse every command."""
+        rules = [deny_read("/**/secret.pem"), deny_read("~/**/secret.pem")]
+
+        policy, warnings = build(rules, AppConfig())
+
+        assert policy.denied == []
+        for pattern in ("/**/secret.pem", "~/**/secret.pem"):
+            assert any(
+                "every command" in w and w.endswith(f"skipped {pattern}")
+                for w in warnings
+            )
+
+    def test_relative_literals_keep_their_spelling(self) -> None:
+        """FR-044: each list resolves relative entries at the session cwd."""
+        rules = [
+            deny_read("./secret.txt"),
+            deny_write("config/app.toml"),
+            allow_write("build/**"),
+            allow_read("docs"),
+        ]
+
+        policy, warnings = build(rules, AppConfig())
+
+        assert policy.denied == ["secret.txt"]
+        assert "config/app.toml" in policy.readonly
+        assert "docs" in policy.readonly
+        assert policy.readwrite == ["build"]
+        assert not any("relative" in w for w in warnings)
+
+    def test_globs_outside_the_denied_list_are_dropped_and_named(self) -> None:
+        """FR-046: Copilot silently ignores globs in read-only and read/write paths."""
+        rules = [
+            deny_write("**/generated.lock"),
+            allow_write("out/*.log"),
+            allow_read("docs/*.md"),
+        ]
+
+        policy, warnings = build(rules, AppConfig())
+
+        assert policy.readwrite == []
+        assert not any("*" in path for path in policy.readonly)
+        for pattern in ("**/generated.lock", "out/*.log", "docs/*.md"):
+            assert any(
+                "ignores globs" in w and w.endswith(f"skipped {pattern}")
+                for w in warnings
+            )
 
 
 class TestDeterminism:
