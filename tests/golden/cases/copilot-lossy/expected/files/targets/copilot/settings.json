@@ -26,7 +26,11 @@
           "<ROOT>/targets/copilot/settings.json",
           "<ROOT>/targets/jetbrains/IntelliJIdea2026.2/options/github-copilot.xml"
         ],
-        "deniedPaths": []
+        "deniedPaths": [
+          "**/.twsrt",
+          "<ROOT>/home/keys/*.pem",
+          "relative-secret"
+        ]
       },
       "network": {
         "allowOutbound": true,

@@ -15,7 +15,8 @@
       "filesystem": {
         "readwritePaths": [
           "<ROOT>/home/dev",
-          "<ROOT>/home/scratch"
+          "<ROOT>/home/scratch",
+          "build"
         ],
         "readonlyPaths": [
           "<ROOT>/config.toml",
@@ -27,11 +28,13 @@
           "<ROOT>/policy/srt-base.jsonc",
           "<ROOT>/policy/srt-work.jsonc",
           "<ROOT>/targets/copilot/settings.json",
-          "<ROOT>/targets/jetbrains/IntelliJIdea2026.2/options/github-copilot.xml"
+          "<ROOT>/targets/jetbrains/IntelliJIdea2026.2/options/github-copilot.xml",
+          "config/hooks"
         ],
         "deniedPaths": [
           "<ROOT>/home/cloud/credentials",
-          "<ROOT>/home/secrets"
+          "<ROOT>/home/secrets",
+          "<ROOT>/home/vault/*.key"
         ]
       },
       "network": {
