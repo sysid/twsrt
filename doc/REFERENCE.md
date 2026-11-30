@@ -212,14 +212,14 @@ flags-only mode srt enforces paths and hosts, and Copilot reports no path or hos
 |---|---|---|---|---|
 | `read.default: allow` | exact | exact | exact (`:workspace` base) | **lossy-safe**: default grants only |
 | `read.default: deny` | approx → `denyRead` `~` + `allowRead` `.` and `read.allow`; paths outside `~` stay readable | approx → `permissions.blockReadsOutsideWorkingDirectories` + `allowRead` | exact → `":root" = "deny"` + `:minimal` | exact (native model) |
-| `read.deny` literal | exact `denyRead` + `denyWrite` | exact `Read`/`Edit` deny | exact `deny` | exact `deniedPaths`; relative **lossy-unsafe** (dropped) |
-| `read.deny` glob, bounded prefix | exact | exact (rule) | approx (snapshot) | approx (snapshot) |
-| `read.deny` glob, unbounded or relative | exact | exact (rule) | approx | **lossy-unsafe** (dropped) |
-| `read.allow` outside any deny (grant) | exact `allowRead` | exact `allowRead` (absolute/`~`); relative lossy-safe (dropped: Claude anchors it at the settings root) | exact `read` | exact `readonlyPaths`; relative or unbounded glob lossy-safe (dropped) |
+| `read.deny` literal | exact `denyRead` + `denyWrite` | exact `Read`/`Edit` deny | exact `deny` | exact `deniedPaths`, relative too (anchored at the session cwd); JetBrains: relative **lossy-unsafe** (dropped) |
+| `read.deny` glob, bounded prefix | exact | exact (rule) | approx (snapshot) | approx (`path-glob-per-launch`); JetBrains: approx (snapshot) |
+| `read.deny` glob, unbounded or relative | exact | exact (rule) | approx | relative or below a literal directory: approx (`path-glob-per-launch`); no literal below `/` or `~` (`/**/x`, `~/**/x`): **lossy-unsafe** (dropped, Copilot would refuse every command); JetBrains: **lossy-unsafe** (dropped) |
+| `read.allow` outside any deny (grant) | exact `allowRead` | exact `allowRead` (absolute/`~`); relative lossy-safe (dropped: Claude anchors it at the settings root) | exact `read` | exact `readonlyPaths`, relative too; glob other than a bounded prefix lossy-safe (dropped); JetBrains: relative lossy-safe (dropped) |
 | `read.allow` inside a deny (carve-out) | exact `allowRead` | as the grant row | exact (more specific wins) | **lossy-safe** (dropped; the deny wins) |
-| `write.allow` | exact `allowWrite` | exact `Edit` allow ([ADR 0002](adr/0002-claude-file-rules-as-permission-rules.md)) | exact workspace root / `write`; `~`, `/`, globs, or equal to a deny: lossy-safe (skipped) | exact `readwritePaths` / cwd switch; relative, unbounded glob, or equal to a deny: lossy-safe (skipped) |
-| `write.deny` literal | exact `denyWrite` | exact `Edit` deny | exact `read` | exact `readonlyPaths`; relative **lossy-unsafe** (dropped) |
-| `write.deny` glob | exact | exact (rule) | **lossy-safe** (becomes `deny`) | approx bounded / **lossy-unsafe** unbounded |
+| `write.allow` | exact `allowWrite` | exact `Edit` allow ([ADR 0002](adr/0002-claude-file-rules-as-permission-rules.md)) | exact workspace root / `write`; `~`, `/`, globs, or equal to a deny: lossy-safe (skipped) | exact `readwritePaths` (relative too) / cwd switch; glob other than a bounded prefix, or equal to a deny: lossy-safe (skipped); JetBrains: relative lossy-safe (skipped) |
+| `write.deny` literal | exact `denyWrite` | exact `Edit` deny | exact `read` | exact `readonlyPaths`, relative too; JetBrains: relative **lossy-unsafe** (dropped) |
+| `write.deny` glob | exact | exact (rule) | **lossy-safe** (becomes `deny`) | approx bounded / **lossy-unsafe** unbounded or relative (Copilot ignores globs outside `deniedPaths`) |
 | `network.mode: off` | exact (empty `allowedDomains`) | exact (`strictAllowlist`, empty list) | exact (proxy on, empty `domains`) | exact (`allowOutbound: false`) |
 | `network.mode: allowlist` | exact | exact | exact (proxy on) | exact (non-empty `allowedHosts`) |
 | host exact / `*.x` allow | exact | exact | exact | exact |
@@ -266,6 +266,7 @@ target. `doctor` reports an entry that matches no finding in any profile (`stale
 | `read-default-workdir` | read.default deny emulated by blocking reads outside working directories |
 | `path-glob-snapshot` | a bounded glob was expanded to the paths existing now |
 | `path-glob-dropped` | a glob the target cannot express was dropped |
+| `path-glob-per-launch` | a glob the target expands itself at each command launch |
 | `path-relative-dropped` | a cwd-relative path the target cannot anchor was dropped |
 | `read-carve-out-dropped` | a read grant inside a read deny was dropped (deny wins) |
 | `write-deny-glob-widened` | a write-deny glob also denies reading |
@@ -824,8 +825,9 @@ config directory's file to `copilot_jetbrains_xml`; twsrt does not discover them
 One policy builder (`src/twsrt/lib/copilot_sandbox.py`) feeds two targets
 ([ADR 0009](adr/0009-copilot-native-sandbox.md)): `copilot` merges keys into
 `~/.copilot/settings.json`, `copilot-jetbrains` merges options into each
-`github-copilot.xml`. Every path is emitted absolute (`~` expanded, one
-trailing `/**` removed); lists are deduplicated and sorted.
+`github-copilot.xml`. Paths are emitted absolute (`~` expanded, one trailing `/**` removed),
+except cwd-relative entries for the CLI, which keep their spelling (leading `./` and trailing `/` removed) because
+Copilot anchors them at the session cwd; lists are deduplicated and sorted.
 
 | Policy | `settings.json` | `github-copilot.xml` |
 |---|---|---|
@@ -833,10 +835,16 @@ trailing `/**` removed); lists are deduplicated and sorted.
 | `write.deny` literal, not also `read.deny` | `…readonlyPaths` | `<sandboxReadonlyPaths>` |
 | `read.allow` literal outside a deny | `…readonlyPaths` | `<sandboxReadonlyPaths>` |
 | `read.allow` inside a deny | dropped (`lossy-safe`, the deny wins) | same |
+| `read.allow` or `write.allow` inside a deny glob | emitted without a finding; Copilot lets the deny win, so the grant has no effect (known gap: twsrt compares deny globs by string) | bounded deny globs are expanded first; a grant equal to a match is reported, one below a match is not |
+| `read.allow` equal to or inside a `write.allow` (any relative path once `.` is writable) | nothing: the write grant reads already, and Copilot would let the read-only entry take write away | same |
 | `write.allow` literal | `…readwritePaths` (dropped, `lossy-safe`, if equal to a deny) | `<sandboxReadwritePaths>` |
 | `write.allow` `.` / `.git` | `addCurrentWorkingDirectory: true` / nothing (granted natively) | `sandboxAddCurrentWorkingDirectory` |
-| glob below a fixed prefix (`~/x/*/y`) | expanded at generate time (`approx` snapshot) | same |
-| other globs, cwd-relative entries | dropped: `lossy-unsafe` for denies, `lossy-safe` for grants | same |
+| `read.deny` glob, relative or below a literal directory (`**/x`, `~/x/**/y`) | `deniedPaths` unexpanded; Copilot expands it at each command launch (`approx` `path-glob-per-launch`: a match created during a command stays readable; over 100 matches, unreadable directories included, make Copilot refuse every command; a relative glob starting with a wildcard does so in a session started in `~` or `/`) | as the rows below |
+| `read.deny` glob below a literal directory that matches over 100 paths at generate time | the matches, expanded as a snapshot (`approx` `path-glob-snapshot`), so Copilot keeps running | as the rows below |
+| `read.deny` glob without a literal below `/` or `~` (`/**/x`, `~/**/x`) | dropped, `lossy-unsafe` (Copilot would refuse every command) | same |
+| other glob below a fixed prefix (`~/x/*/y`) | expanded at generate time (`approx` snapshot); Copilot ignores globs in `readonlyPaths`/`readwritePaths` | same, for `read.deny` too |
+| other globs | dropped: `lossy-unsafe` for denies, `lossy-safe` for grants | same |
+| cwd-relative literals | kept in their list, anchored at the session cwd | dropped: `lossy-unsafe` for denies, `lossy-safe` for grants (anchor unverified) |
 | `network.mode: allowlist` | `…network.allowedHosts` (`**.x` as `x` + `*.x`; `:port` stripped, `lossy-unsafe`), `allowOutbound: true` | `<sandboxAllowedHosts>`, `sandboxAllowOutboundNetwork` |
 | `network.mode: off` | `allowOutbound: false`, empty `allowedHosts` | `sandboxAllowOutboundNetwork=false` |
 | `network.deny` | `…network.blockedHosts` (an exact host also blocks its subdomains, `lossy-safe`) | `<sandboxBlockedHosts>` |

@@ -71,20 +71,44 @@ class TestCopilotTable:
             generator.findings(pol, config)
         )
 
-    def test_unbounded_deny_glob_is_dropped_unsafely(self, tmp_path: Path) -> None:
-        pol = policy({"filesystem": {"read": {"deny": ["**/.twsrt"]}}})
+    def test_root_wide_deny_glob_is_dropped_unsafely(self, tmp_path: Path) -> None:
+        """FR-045."""
+        pol = policy({"filesystem": {"read": {"deny": ["/**/secret.pem"]}}})
         found = CopilotGenerator().findings(pol, settings_config(tmp_path))
-        assert ("path-glob-dropped", "lossy-unsafe", "**/.twsrt") in codes(found)
+        assert ("path-glob-dropped", "lossy-unsafe", "/**/secret.pem") in codes(found)
 
-    def test_relative_deny_is_dropped_unsafely(self, tmp_path: Path) -> None:
+    def test_relative_deny_glob_is_denied_per_launch(self, tmp_path: Path) -> None:
+        """FR-043."""
+        pol = policy({"filesystem": {"read": {"deny": ["**/secret.pem"]}}})
+        config = settings_config(tmp_path)
+        generator = CopilotGenerator()
+        filesystem = user_policy(generator, pol, config)["filesystem"]
+        assert "**/secret.pem" in filesystem["deniedPaths"]
+        assert ("path-glob-per-launch", "approx", "**/secret.pem") in codes(
+            generator.findings(pol, config)
+        )
+
+    def test_relative_deny_is_anchored_at_the_session_cwd(self, tmp_path: Path) -> None:
+        """FR-044."""
         pol = policy({"filesystem": {"read": {"deny": ["secret"]}}})
-        found = CopilotGenerator().findings(pol, settings_config(tmp_path))
-        assert ("path-relative-dropped", "lossy-unsafe", "secret") in codes(found)
+        config = settings_config(tmp_path)
+        generator = CopilotGenerator()
+        filesystem = user_policy(generator, pol, config)["filesystem"]
+        assert "secret" in filesystem["deniedPaths"]
+        assert not any(
+            rule == "secret" for _, _, rule in codes(generator.findings(pol, config))
+        )
 
-    def test_relative_write_grant_is_skipped_safely(self, tmp_path: Path) -> None:
+    def test_relative_write_grant_is_emitted(self, tmp_path: Path) -> None:
+        """FR-044."""
         pol = policy({"filesystem": {"write": {"allow": ["build"]}}})
-        found = CopilotGenerator().findings(pol, settings_config(tmp_path))
-        assert ("path-allow-skipped", "lossy-safe", "build") in codes(found)
+        config = settings_config(tmp_path)
+        generator = CopilotGenerator()
+        filesystem = user_policy(generator, pol, config)["filesystem"]
+        assert filesystem["readwritePaths"] == ["build"]
+        assert not any(
+            rule == "build" for _, _, rule in codes(generator.findings(pol, config))
+        )
 
     def test_mode_off_switches_outbound_off(self, tmp_path: Path) -> None:
         pol = policy({"network": {"mode": "off"}})
@@ -175,6 +199,14 @@ class TestJetbrainsTable:
         found = codes(CopilotJetbrainsGenerator().findings(pol, config))
         assert ("command-rules-missing", "lossy-unsafe", "sudo") in found
         assert ("command-rules-missing", "lossy-unsafe", "git push") in found
+
+    def test_relative_deny_is_dropped_unsafely(self, tmp_path: Path) -> None:
+        """FR-006: unverified in JetBrains, so FR-043/FR-044 stay CLI-only."""
+        config = AppConfig(copilot_jetbrains_xml_paths=[tmp_path / "c.xml"])
+        pol = policy({"filesystem": {"read": {"deny": ["secret", "**/secret.pem"]}}})
+        found = codes(CopilotJetbrainsGenerator().findings(pol, config))
+        assert ("path-relative-dropped", "lossy-unsafe", "secret") in found
+        assert ("path-glob-dropped", "lossy-unsafe", "**/secret.pem") in found
 
     def test_each_variable_is_visible(self, tmp_path: Path) -> None:
         """FR-140: JetBrains can neither remove nor mask a variable."""

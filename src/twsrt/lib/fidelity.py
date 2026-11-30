@@ -32,6 +32,7 @@ CODES: dict[str, str] = {
     "read-default-workdir": "read.default deny emulated by blocking reads outside working directories",
     "path-glob-snapshot": "a bounded glob was expanded to the paths existing now",
     "path-glob-dropped": "a glob the target cannot express was dropped",
+    "path-glob-per-launch": "a glob the target expands itself at each command launch",
     "path-relative-dropped": "a cwd-relative path the target cannot anchor was dropped",
     "read-carve-out-dropped": "a read grant inside a read deny was dropped (deny wins)",
     "write-deny-glob-widened": "a write-deny glob also denies reading",

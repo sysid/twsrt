@@ -256,7 +256,7 @@ on). twsrt's core is therefore compiling paths, hosts and secrets into each nati
 |---|---|---|
 | Agent reads `~/.aws/credentials` via a command | Each agent's deny list by hand | Kernel blocks `read()` in every target |
 | Agent reads it via a built-in tool | Each agent's deny list by hand | Agent rule (Claude `Read`, Copilot sandbox paths): one layer |
-| Agent overwrites a read-denied file inside the project | Depends on a hand-written write deny | Implied write deny in every target that can express the path; Copilot drops relative and unbounded globs (`lossy-unsafe`, refused unless accepted) |
+| Agent overwrites a read-denied file inside the project | Depends on a hand-written write deny | Implied write deny in every target that can express the path; Copilot CLI denies relative and prefixed read globs natively (read and write, per-command snapshot), and drops `/**/x`, `~/**/x` and all write-deny globs it cannot expand (`lossy-unsafe`, refused unless accepted); JetBrains drops relative and unbounded globs |
 | Agent loosens the policy by editing a fragment or `config.toml` | Possible wherever a write root covers the config | Policy files write-denied in every target (§3.4) |
 | Agent runs `rm -rf /` | Added by hand per agent | `commands.deny` reaches Claude; Codex with `codex_rules` (out-of-sandbox requests only); Copilot CLI with `copilot_output`; otherwise, and for JetBrains, `lossy-unsafe` |
 | Agent sends data to `evil.com` via a command | Allowlist per agent by hand | Proxy blocks it in every target |
@@ -401,7 +401,7 @@ denies without a witness location are `SKIP`).
 | Target | Result |
 |---|---|
 | srt (`srt -s`, `srt -c '<agent>'`) | blocked by the implied `denyWrite`; a hand-written srt file without it allows them |
-| Copilot native sandbox (CLI, JetBrains) | literal absolute paths go to `deniedPaths` (reads blocked, probed with CLI 1.0.114; writes not probed); bounded globs are expanded at generation time (`approx`); relative and unbounded globs are dropped (`lossy-unsafe`, refused unless accepted) |
+| Copilot native sandbox (CLI, JetBrains) | literal absolute paths go to `deniedPaths` (reads blocked, probed with CLI 1.0.114; writes not probed). CLI: relative literals and relative or prefixed deny globs go to `deniedPaths` as written; Copilot anchors them at the session cwd and expands globs before each command (a match created during the command stays readable; over 100 matches refuse every command; both verified with CLI 1.0.117 on macOS). A prefixed glob that already matches more than 100 paths at generation time is expanded to those paths instead (`approx`: later matches stay unprotected until the next `generate -w`). A relative glob starting with a wildcard (`**/x`) is kept; in a session started in `~` or `/` it makes Copilot walk the whole tree and refuse every command (named in the finding, fails closed). `/**/x` and `~/**/x` are dropped (`lossy-unsafe`). JetBrains: bounded globs are expanded at generation time (`approx`); relative and unbounded globs are dropped (`lossy-unsafe`, refused unless accepted) |
 | Claude Code | Edit and Write tools blocked by the `Edit` deny; for commands, Claude folds `Edit` denies into its sandbox write rules ([ADR 0002](doc/adr/0002-claude-file-rules-as-permission-rules.md), live verification pending) |
 | Codex | filesystem `deny`, which outranks `read`; not runtime-verified |
 
