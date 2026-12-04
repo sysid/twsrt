@@ -16,7 +16,7 @@ import typer
 from twsrt.lib.compile import CompiledPolicy
 from twsrt.lib.models import AGENT_TARGET_KEYS, AppConfig
 
-__version__ = "5.1.0"
+__version__ = "5.1.1"
 
 app = typer.Typer(
     name="twsrt",
