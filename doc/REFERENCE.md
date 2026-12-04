@@ -97,7 +97,7 @@ Global options go before the subcommand: `-c/--config PATH`, `-v/--verbose`,
 | `show [policy\|srt] [-p P]` | The compiled policy exactly as `-w` writes it, or its srt rendering |
 | `generate [target] [-p P] [--findings]` | Preview: each target's translation on stdout; every finding, grouped by target, and the files `-w` would write on stderr. Same compile, merge and refusal checks as `-w` |
 | `generate [target] [-p P] -w [--findings]` | Writes `policy_output` and the selected targets, each atomically, only after all rendered; prints one finding summary per target (`--findings`: every finding) |
-| `diff [target] [-p P]` | Exit `0` clean, `1` drift, `2` a target missing |
+| `diff [target] [-p P]` | Compiles the fragments itself, so no `generate` first. Exit `0` clean, `1` drift, `2` a target missing |
 | `test …` | [Sandbox probes](#sandbox-probes) |
 | `doctor …` | [Doctor checks](#doctor-checks) |
 | `migrate --out DIR` | Converts the 4.x configuration given with `-c` into schema 2 under the new or empty `DIR`; lists srt keys moved into extensions on stderr; touches nothing else |
@@ -308,7 +308,12 @@ target. `doctor` reports an entry that matches no finding in any profile (`stale
 | `deny` (remove the variable) | yes | yes | yes | yes (needs `copilot_output`) | no |
 | `mask` (placeholder, substituted at inject hosts) | yes, experimental; requires `tls-terminate` | yes | no | yes (needs `copilot_settings`), experimental | no |
 | `tls-terminate` (termination scoped to inject hosts) | yes | approx (Claude ≤ 2.1.332 drops `excludeDomains`) | no | native, nothing to emit | no |
-| Default | `deny` | `deny` | `deny` | `deny` | none |
+| Selected when the target is absent from `[credential_features]` | `deny` | `deny` | `deny` | `deny` | none |
+
+Listing a target replaces its default, it does not add to it: `srt = ["mask", "tls-terminate"]`
+drops `deny`, so a variable declared `{"mode": "deny"}` would stay visible to srt: a
+`lossy-unsafe` `credential-visible` finding, refused unless accepted. Include `deny` in every
+list that should still remove variables.
 
 Selecting an unsupported feature, an unknown name, `tls-terminate` without `mask`, srt `mask`
 without `tls-terminate` (srt 0.0.83 refuses masked variables without `network.tlsTerminate`), or
@@ -865,15 +870,18 @@ restriction". Emitting the empty list would invert the policy.
 `allowedUrls`, `deniedUrls` and compares them by JSON value; everything else is
 ignored. `github-copilot.xml`: twsrt owns the ten `sandbox*` options and five
 lists of component `github-copilot`; `diff` treats an absent option as its
-IntelliJ default (the IDE omits defaults when it saves), so an IDE save is not
-drift. `sandboxProxyUrl` and `enableCloudSandbox` stay the user's.
+IntelliJ default (the IDE omits defaults when it saves) and reads a leading
+`$USER_HOME$` in a list entry as the home directory (the IDE writes paths below
+home that way), so an IDE save is not drift. `sandboxProxyUrl` and
+`enableCloudSandbox` stay the user's.
 
 **Writes.** Both files are written atomically. A JetBrains file whose IDE
 holds `<config>/.lock` is skipped with a warning; everything else is still
 written and the command exits 0. A lock left behind by a crashed IDE has the
 same effect until it is removed. XML comments in the file are preserved.
 `diff` reports a missing JetBrains file as drift, whichever position it has in
-`copilot_jetbrains_xml`.
+`copilot_jetbrains_xml`. A drifted list is reported one entry per line as
+`<file>:<list>:<value>`; a value repeated in the file counts as extra.
 
 ## Doctor checks
 

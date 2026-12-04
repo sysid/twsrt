@@ -248,7 +248,55 @@ class TestDiff:
 
         assert result.missing == [f"{xml}:sandboxAllowLocalNetwork"]
 
-    def test_changed_list_is_drift_per_file(
+    def test_home_paths_the_ide_saved_as_user_home_macro_are_not_drift(
+        self,
+        gen: CopilotJetbrainsGenerator,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """After an IDE save, a path below home reads `$USER_HOME$/...`."""
+        home = tmp_path / "home"
+        monkeypatch.setenv("HOME", str(home))
+        rules = policy(
+            {
+                "filesystem": {
+                    "read": {"deny": ["~/.ssh"]},
+                    "write": {"allow": ["~/scratch"]},
+                },
+            }
+        )
+        xml = tmp_path / "github-copilot.xml"
+        config = AppConfig(copilot_jetbrains_xml_paths=[xml])
+        text = gen.render_write_files(rules, config)[xml]
+        assert f'value="{home}/.ssh"' in text
+        xml.write_text(text.replace(f'value="{home}/', 'value="$USER_HOME$/'))
+
+        result = gen.diff(rules, xml, config)
+
+        assert result.matched
+
+    def test_user_home_macro_pointing_at_another_path_is_still_drift(
+        self,
+        gen: CopilotJetbrainsGenerator,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        home = tmp_path / "home"
+        monkeypatch.setenv("HOME", str(home))
+        rules = policy({"filesystem": {"read": {"deny": ["~/.ssh"]}}})
+        xml = tmp_path / "github-copilot.xml"
+        config = AppConfig(copilot_jetbrains_xml_paths=[xml])
+        text = gen.render_write_files(rules, config)[xml]
+        xml.write_text(
+            text.replace(f'value="{home}/.ssh"', 'value="$USER_HOME$/.gnupg"')
+        )
+
+        result = gen.diff(rules, xml, config)
+
+        assert result.missing == [f"{xml}:sandboxDeniedPaths:{home}/.ssh"]
+        assert result.extra == [f"{xml}:sandboxDeniedPaths:{home}/.gnupg"]
+
+    def test_changed_list_names_each_differing_entry_per_file(
         self, gen: CopilotJetbrainsGenerator, tmp_path: Path
     ) -> None:
         good, bad = tmp_path / "a.xml", tmp_path / "b.xml"
@@ -259,8 +307,36 @@ class TestDiff:
 
         result = gen.diff(_rules(), good, config)
 
-        assert result.missing == [f"{bad}:sandboxDeniedPaths"]
-        assert result.extra == [f"{bad}:sandboxDeniedPaths"]
+        assert result.missing == [f"{bad}:sandboxDeniedPaths:/secrets"]
+        assert result.extra == [f"{bad}:sandboxDeniedPaths:/other"]
+
+    def test_duplicated_list_entry_is_drift(
+        self, gen: CopilotJetbrainsGenerator, tmp_path: Path
+    ) -> None:
+        """The comparison counts entries, so a repeated value is not hidden."""
+        xml = tmp_path / "github-copilot.xml"
+        config = AppConfig(copilot_jetbrains_xml_paths=[xml])
+        text = gen.render_write_files(_rules(), config)[xml]
+        entry = '      <option value="pastebin.com" />\n'
+        assert entry in text
+        xml.write_text(text.replace(entry, entry * 2))
+
+        result = gen.diff(_rules(), xml, config)
+
+        assert result.missing == []
+        assert result.extra == [f"{xml}:sandboxBlockedHosts:pastebin.com"]
+
+    def test_absent_list_reports_each_expected_entry_missing(
+        self, gen: CopilotJetbrainsGenerator, tmp_path: Path
+    ) -> None:
+        xml = tmp_path / "github-copilot.xml"
+        config = AppConfig(copilot_jetbrains_xml_paths=[xml])
+        xml.write_text(LIVE_XML)
+
+        result = gen.diff(_rules(), xml, config)
+
+        assert f"{xml}:sandboxBlockedHosts:pastebin.com" in result.missing
+        assert f"{xml}:sandboxReadonlyPaths:~/.copilot" in result.extra
 
     def test_missing_file_is_drift(
         self, gen: CopilotJetbrainsGenerator, tmp_path: Path
