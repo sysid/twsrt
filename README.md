@@ -258,8 +258,11 @@ does with them depends on the **credential features** selected for it in `config
 | `deny`: remove the variable | yes | yes | yes | yes (needs `copilot_output`) | no |
 | `mask`: placeholder, real value only at inject hosts | yes, experimental; needs `tls-terminate` | yes | no | yes, experimental (needs `copilot_settings`) | no |
 | `tls-terminate`: terminate TLS only for inject hosts | yes | approx (Claude drops the scope) | no | not selectable (Copilot scopes it itself) | no |
-| Default | `deny` | `deny` | `deny` | `deny` | none |
+| Selected when the target is absent from `[credential_features]` | `deny` | `deny` | `deny` | `deny` | none |
 
+- Listing a target replaces its default, it does not add to it: `srt = ["mask", "tls-terminate"]`
+  drops `deny`, so a variable declared `{"mode": "deny"}` would stay visible to srt
+  (`credential-visible`, refused unless accepted).
 - A masked variable on a target without `mask` is removed instead (`lossy-safe`). Where neither
   works it stays visible: `lossy-unsafe`, refused unless you accept `credential-visible`. No other
   path leads to the real value.
@@ -367,7 +370,7 @@ Threat model, rationale and every known gap: [SECURITY_CONCEPT.md](SECURITY_CONC
 | `twsrt generate [target] [-p P] [--findings]` | Preview a translation (`srt`, `claude`, `codex`, `copilot`, `copilot-jetbrains`, default `all`) with every finding, and the files `-w` would write |
 | `twsrt generate [target] [-p P] -w` | Write `policy.json` and the selected targets; one finding summary per target |
 | `twsrt generate claude -w -p P --project` | Write profile `P` to `./.twsrt/P/` |
-| `twsrt diff [target] [-p P]` | Compare the compiled policy and targets with the files on disk |
+| `twsrt diff [target] [-p P]` | Compare the compiled policy and targets with the files on disk; compiles the fragments itself, no `generate` first |
 | `twsrt test [-p P] [--denyRead …] [--credentials] [-k TEXT] [--json]` | Probe srt for every rule of the profile |
 | `twsrt doctor [--error] [--warn] [--info] [--all]` | Lint every profile and fragment |
 | `twsrt migrate --out DIR` | Convert a 4.x configuration (`-c`) into schema 2 under `DIR` |

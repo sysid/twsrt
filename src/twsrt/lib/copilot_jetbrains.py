@@ -8,6 +8,7 @@ Target: `<IDE config>/options/github-copilot.xml`, one per product and version
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
+from collections import Counter
 from pathlib import Path
 
 from twsrt.lib.copilot_sandbox import SandboxPolicy, build_policy
@@ -31,6 +32,7 @@ OPTION_DEFAULTS = {
     "sandboxAllowLocalNetwork": True,
     "sandboxKeychainAccess": False,
 }
+_USER_HOME = "$USER_HOME$"
 _LISTS = (
     "sandboxReadwritePaths",
     "sandboxReadonlyPaths",
@@ -144,15 +146,18 @@ class CopilotJetbrainsGenerator:
                         extra.append(f"{path}:{name}")
             for tag, expected_values in lists.items():
                 element = None if component is None else component.find(tag)
-                actual_values = (
+                actual = Counter(
                     []
                     if element is None
-                    else [o.get("value", "") for o in element.findall("option")]
+                    else [
+                        _expand_user_home(o.get("value", ""))
+                        for o in element.findall("option")
+                    ]
                 )
-                if sorted(actual_values) != sorted(expected_values):
-                    missing.append(f"{path}:{tag}")
-                    if element is not None:
-                        extra.append(f"{path}:{tag}")
+                # Counter, not set: a repeated entry in the file is drift too.
+                expected = Counter(expected_values)
+                missing.extend(f"{path}:{tag}:{v}" for v in expected - actual)
+                extra.extend(f"{path}:{tag}:{v}" for v in actual - expected)
         return DiffResult(
             agent=self.name,
             missing=sorted(missing),
@@ -211,6 +216,17 @@ def locked(xml: Path) -> bool:
     path: check that the PID recorded in `.lock` is alive.
     """
     return (xml.parent.parent / ".lock").exists()
+
+
+def _expand_user_home(value: str) -> str:
+    """Undo the `$USER_HOME$` prefix IntelliJ writes for paths below home on save.
+
+    ponytail: only `$USER_HOME$` is resolved; no other IDE path macro has been
+    seen in the sandbox lists. Add one here if a saved file shows it.
+    """
+    if value == _USER_HOME or value.startswith(_USER_HOME + "/"):
+        return str(Path.home()) + value[len(_USER_HOME) :]
+    return value
 
 
 def _read(path: Path) -> ET.Element:

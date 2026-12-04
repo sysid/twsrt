@@ -744,7 +744,11 @@ def diff(
         None, "--profile", "-p", help="Profile to compile"
     ),
 ) -> None:
-    """Compare the compiled policy and each target's configuration with disk."""
+    """Compare the compiled policy and each target's configuration with disk.
+
+    Compiles the fragments fresh on every run: no `generate` is needed first.
+    Drift shows what `generate -w` would change.
+    """
     try:
         config, compiled = _compile(ctx.obj["config_path"], profile)
         generators = _select_generators(agent, config)
