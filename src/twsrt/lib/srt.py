@@ -16,7 +16,7 @@ from typing import Any
 
 from twsrt.lib.capabilities import is_experimental, resolve_features
 from twsrt.lib.extensions import SRT_TERMINATION_KEYS, entries
-from twsrt.lib.fidelity import Finding, Fidelity
+from twsrt.lib.fidelity import SRT_NESTED_GIT_HOOKS_WARNING, Finding, Fidelity
 from twsrt.lib.jsonc import read_json_object
 from twsrt.lib.models import AppConfig, DiffResult
 from twsrt.lib.policy import HostRule, Policy, without_port
@@ -55,6 +55,16 @@ def translate(policy: Policy, features: frozenset[str]) -> Translation:
                     "command rules",
                 )
             )
+    # srt writes only what is granted (the launch directory through `.`).
+    if policy.filesystem.write_allow:
+        findings.append(
+            _finding(
+                "posture-nested-git-hooks",
+                Fidelity.UNSUPPORTED,
+                "posture",
+                SRT_NESTED_GIT_HOOKS_WARNING,
+            )
+        )
     _credentials(policy, features, document, findings)
     _apply_extensions(policy, document, findings)
     return Translation(document, tuple(findings))

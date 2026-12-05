@@ -9,7 +9,7 @@ from typing import Any
 
 from twsrt.lib.capabilities import resolve_features
 from twsrt.lib.extensions import ALLOWLISTS, entries
-from twsrt.lib.fidelity import Fidelity, Finding
+from twsrt.lib.fidelity import SRT_NESTED_GIT_HOOKS_WARNING, Fidelity, Finding
 from twsrt.lib.jsonc import read_json_object
 from twsrt.lib.models import AppConfig, DiffResult
 from twsrt.lib.policy import Policy
@@ -79,7 +79,16 @@ class ClaudeGenerator:
                 Fidelity.UNSUPPORTED,
                 "posture",
                 "MCP servers and hooks run outside the OS sandbox",
-            )
+            ),
+            # Unconditional: Claude Code always writes the launch directory,
+            # whose own repository keeps submodules, commondir and
+            # core.hooksPath open even where its engine protects the rest.
+            _finding(
+                "posture-nested-git-hooks",
+                Fidelity.UNSUPPORTED,
+                "posture",
+                SRT_NESTED_GIT_HOOKS_WARNING,
+            ),
         ]
         permissions: dict[str, Any] = {"deny": [], "allow": [], "ask": []}
         sandbox: dict[str, Any] = {}

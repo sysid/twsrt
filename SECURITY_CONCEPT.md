@@ -154,12 +154,22 @@ real path (§7.4) ([ADR 0008](doc/adr/0008-policy-files-are-write-denied.md)).
 The other agent target files are not added. Only Copilot's native sandbox makes its own settings
 files read-only (`copilot_settings`, each `copilot_jetbrains_xml`).
 
+**A write grant on a repository is not an execution grant.** Copilot makes `.git/config` and
+`.git/hooks` read-only only in the session's repository; srt, and Claude Code on it, also in the
+repositories below the launch directory (verified for srt 0.0.83 on macOS). In a granted repository
+outside the launch directory a sandboxed command could plant a hook that the user's next `git`
+command there runs outside the sandbox. The compiler adds `P/.git/config` and `P/.git/hooks` to
+`filesystem.write.deny` for every absolute or `~` literal write grant `P` (also spelled `P/**`)
+where they exist, a symlinked one also at its real path (§7.4)
+([ADR 0013](doc/adr/0013-granted-repositories-keep-git-control-files.md)). What stays open: §7.7.
+
 ### 3.5 Auditability
 
 - **Deterministic compilation.** The same config and fragments produce the same compiled
   policy; lists are sorted. Exceptions that read the machine: the policy-file denies follow
-  `$HOME` and symlinks, and translation looks at the filesystem (Claude's file-or-directory
-  decision, Copilot glob snapshots, Codex socket directories).
+  `$HOME` and symlinks, the granted-repository denies exist only for repositories present at
+  generate time, and translation looks at the filesystem (Claude's file-or-directory decision,
+  Copilot glob snapshots, Codex socket directories).
 - **Drift detection.** `twsrt diff` recompiles in memory and compares the compiled policy and
   every target on disk.
 - **Enforcement probes.** `twsrt test` runs a differential probe for each probeable rule of the
@@ -434,3 +444,30 @@ Declared secrets are removed or masked per target
 | Keychain and credential helpers | Secrets reachable through the OS keychain or git/gh helpers are outside `credentials` | Copilot: keychain fixed off, but git and gh authentication fixed on; srt and Claude keep their own keychain posture |
 
 `twsrt test` proves removal and masking for srt without printing a value.
+
+### 7.7 Git hooks outside a granted repository's own `.git`
+
+The granted-repository denies (§3.4) cover the `.git/config` and `.git/hooks` that exist directly
+in an absolute or `~` write grant when `generate` runs. Still writable, so a sandboxed command can
+plant a hook that runs unsandboxed at the user's next `git` command there:
+
+| Still writable | Claude Code, srt | Copilot | Codex |
+|---|---|---|---|
+| Repositories **below** a write grant (`~/dev` holds every repository in it): a glob cannot express it for Copilot, and twsrt does not enumerate repositories | yes | yes | yes |
+| Repositories **below** the launch directory | no on macOS (verified for srt 0.0.83; Claude Code bundles the same code, not probed); on Linux those more than one directory down or created after launch (source only) | yes | yes |
+| A repository granted by a relative path other than `.`: it anchors at a launch directory unknown at compile time | yes | yes | yes |
+| A `.git/hooks` created after `generate` in a granted repository, or a repository cloned into a grant later, until the next `generate -w` (`twsrt diff` reports it) | yes | yes | no: Codex protects all of a root's `.git` itself |
+| Submodule git directories, `.git/modules/<name>/{config,hooks}`: denying `.git/modules` would break `git submodule update` | yes | yes | no |
+| The session's repository when it lies inside another writable root, such as `/tmp` or `$TMPDIR`: Codex then leaves its top-level `.git` writable (verified for `$TMPDIR`) | no | no | yes |
+| A bare repository: its `config` and `hooks` lie directly in it, where twsrt does not look | yes | yes | yes: Codex protects only a `.git` |
+| `.git/commondir` and a linked worktree's `.git` file: both point git at another git directory, whose `config` and `hooks` git then uses (gitrepository-layout(5), not probed) | yes; srt on Linux denies the launch directory's own `.git` file | yes | `commondir` no: Codex protects all of a root's `.git`; the worktree file is not probed |
+| A `core.hooksPath` directory | yes | yes | yes |
+
+Codex makes all of `.git` read-only, but only directly under each writable root
+(`twsrt-catalog codex B08`, verified with codex 0.172.0). Claude and Codex report this as
+`posture-nested-git-hooks` on every run, because both always write the launch directory; srt
+reports it when the policy has a write grant, Copilot CLI and Copilot in JetBrains when the policy
+makes a directory writable. twsrt does not chase redirections file by file (`commondir`, a
+worktree file, bare layouts): each further entry closes one path while `core.hooksPath` keeps the
+class open. Mitigation: grant repositories one by one rather than a parent directory, and do not
+launch an agent in a directory that holds repositories below it.

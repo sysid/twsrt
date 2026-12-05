@@ -1,18 +1,22 @@
 """Compile a profile's fragments into the canonical policy document and the IR.
 
 compose (monotone, ADR 0003) -> compile-time rules (ADR 0001 implied write
-denies, ADR 0008 policy files, derived network mode) -> one canonical document
+denies, ADR 0008 policy files, ADR 0013 granted repositories, derived network
+mode) -> one canonical document
 in the fragment schema (FR-072, FR-073) -> the typed Policy every target reads.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+import os
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from twsrt.lib.composition import compose_documents
+from twsrt.lib.config import tilde
 from twsrt.lib.models import SourceFragment
 from twsrt.lib.policy import (
     CommandPolicy,
@@ -53,6 +57,10 @@ _OPPOSING = (
 
 Loaded = list[tuple[SourceFragment, dict[str, Any]]]
 
+# ADR 0013 (twsrt-catalog H23): what Claude Code and Copilot write-protect in
+# the session's repository only.
+_GIT_CONTROL = (".git/config", ".git/hooks")
+
 
 class MissingReadDefault(ValueError):
     """The composed profile states no filesystem.read.default (FR-024).
@@ -75,13 +83,38 @@ class CompiledPolicy:
         )
 
 
+def _exists(path: str) -> bool:
+    """Whether *path* exists; only absence counts as missing.
+
+    os.path.exists also answers False when the path cannot be checked (EPERM
+    inside an agent sandbox or behind macOS privacy controls), which would
+    leave the repository's hooks writable without a word.
+    """
+    try:
+        os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as error:
+        raise ValueError(
+            f"cannot check {path!r} ({error.strerror}): twsrt cannot tell whether "
+            "this granted repository's git control file needs a write deny"
+        ) from error
+    return True
+
+
 def compile_policy(
-    profile_name: str, fragments: Loaded, extra_deny_write: Sequence[str] = ()
+    profile_name: str,
+    fragments: Loaded,
+    extra_deny_write: Sequence[str] = (),
+    existing: Callable[[str], bool] = _exists,
+    resolve: Callable[[str], str] = os.path.realpath,
 ) -> CompiledPolicy:
     """Compose *fragments* and apply compile-time rules.
 
     extra_deny_write: paths every target must write-deny that no fragment names
     portably, such as config.toml and the fragments themselves (FR-037).
+    existing, resolve: whether an expanded absolute path exists, and its real
+    path; the disk by default, so tests can state what exists.
     """
     for fragment, document in fragments:
         validate_fragment(document, str(fragment.path))
@@ -98,6 +131,7 @@ def compile_policy(
         )
 
     _imply_write_denies(document, extra_deny_write)
+    _protect_granted_repositories(document, existing, resolve)
     network = document.setdefault("network", {})
     network["mode"] = _network_mode(profile_name, fragments, document)
     policy = _build_policy(document)
@@ -151,6 +185,84 @@ def _imply_write_denies(document: dict[str, Any], extra: Sequence[str]) -> None:
     if implied:
         write = filesystem.setdefault("write", {})
         write["deny"] = sorted({*write.get("deny", []), *implied})
+
+
+def _protect_granted_repositories(
+    document: dict[str, Any],
+    existing: Callable[[str], bool],
+    resolve: Callable[[str], str],
+) -> None:
+    """Write-deny .git/config and .git/hooks of every granted repository.
+
+    Only absolute and ~ literal grants, also spelled `P/**` (srt and Copilot
+    read it as P, FR-003): "." is the session's repository, which the agents
+    protect themselves, other relative grants anchor at a launch directory
+    unknown here, and repositories below a grant are reported as
+    posture-nested-git-hooks. Only entries that exist: Claude/srt on Linux
+    leave a 0-byte placeholder for a missing write deny. A symlinked entry
+    also carries its real path, like the policy files (ADR 0008): srt keeps
+    the link spelling, Seatbelt matches the real path.
+
+    ponytail: decided at generate time, like path-glob-snapshot; a repository
+    cloned under a grant later stays open until the next generate.
+    """
+    write = document.get("filesystem", {}).get("write", {})
+    grants = write.get("allow", [])
+    granted = {_expanded(_directory(grant)) for grant in grants}
+    protected: list[str] = []
+    for grant in grants:
+        root = _directory(grant)
+        rule = parse_path(root)
+        if rule.anchor == "relative" or rule.kind != "literal":
+            continue
+        for name in _GIT_CONTROL:
+            entry = f"{root.rstrip('/')}/{name}"
+            expanded = _expanded(entry)
+            if not existing(expanded):
+                continue
+            real = resolve(expanded)
+            # granted by either spelling: the same directory, granted on purpose
+            if expanded in granted or real in granted:
+                continue
+            protected.append(entry)
+            if real != expanded:
+                protected.append(_literal_real_path(grant, real))
+    if protected:
+        write["deny"] = sorted({*write.get("deny", []), *protected})
+
+
+def _directory(grant: str) -> str:
+    """The directory a grant names: `P/**` is P (FR-003).
+
+    Strips "**" only: `~/**` and `/**` keep a valid root, `~/` and `/`.
+    """
+    return grant.removesuffix("**") if grant.endswith("/**") else grant
+
+
+def _expanded(path: str) -> str:
+    """One spelling per path: `~` expanded, trailing `/` dropped."""
+    return os.path.normpath(os.path.expanduser(path))
+
+
+def _literal_real_path(grant: str, real: str) -> str:
+    """*real* as a rule, refused unless it is a valid literal.
+
+    A name on disk may hold `[`, `*`, `?` or `$`: as a rule it would turn into
+    a glob (Codex widens it, Copilot may refuse it) or be rejected as variable
+    expansion with a message about a path the user never wrote.
+    """
+    spelling = tilde(Path(real))
+    try:
+        literal = parse_path(spelling).kind == "literal"
+    except ValueError:
+        literal = False
+    if not literal:
+        raise ValueError(
+            f"write grant {grant!r} resolves to {real!r}, which twsrt cannot write "
+            "as a literal rule: grant the repository by a path without glob "
+            "characters or $"
+        )
+    return spelling
 
 
 def _network_mode(

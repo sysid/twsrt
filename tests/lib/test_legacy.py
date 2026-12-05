@@ -173,7 +173,7 @@ def test_converted_fragments_compile_into_the_4x_policy() -> None:
             convert_bash_fragment({"deny": ["sudo"]}),
         ),
     ]
-    policy = compile_policy("default", fragments).policy
+    policy = compile_policy("default", fragments, existing=lambda _: False).policy
     assert policy.filesystem.read_default == "allow"
     assert policy.network.mode == "allowlist"
     assert policy.commands.deny == ("sudo",)

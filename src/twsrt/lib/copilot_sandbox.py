@@ -12,13 +12,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from twsrt.lib.codex import _classify_path, _has_glob
-from twsrt.lib.fidelity import Fidelity, Finding
+from twsrt.lib.fidelity import COPILOT_NESTED_GIT_HOOKS_WARNING, Fidelity, Finding
 from twsrt.lib.models import AppConfig
 from twsrt.lib.policy import HostRule, PathRule, Policy, without_port
 from twsrt.lib.srt import rendered_hosts
 
 
-# Copilot refuses every command once a denied glob matches more (catalog B09).
+# Copilot refuses every command once a denied glob matches more
+# (twsrt-catalog copilot-cli B09).
 GLOB_MATCH_LIMIT = 100
 
 SOFTWARE_ONLY_WARNING = (
@@ -53,7 +54,8 @@ def build_policy(
     """Translate the policy into Copilot's sandbox content plus findings for *target*."""
     findings = _Findings(target)
     fs = policy.filesystem
-    # Verified for the CLI only (catalog S36/S37); JetBrains keeps FR-005/FR-006.
+    # Verified for the CLI only (twsrt-catalog copilot-cli S36, S37); JetBrains keeps
+    # FR-005/FR-006.
     cli = target == "copilot"
     denied: set[str] = set()
     readonly: set[str] = set()
@@ -92,8 +94,8 @@ def build_policy(
             continue
         if _inside_write_grant(rule.text, add_cwd, readwrite):
             # Copilot lets a read-only entry beat an equal or covering read/write
-            # grant (catalog B07/B10, S38); srt never lets a read grant take write
-            # away, and the write grant reads already.
+            # grant (twsrt-catalog copilot-cli B07, B10, S38); srt never lets a read
+            # grant take write away, and the write grant reads already.
             continue
         _place(rule, readonly, findings, deny=False, cli=cli)
 
@@ -150,6 +152,14 @@ def build_policy(
         "posture",
         "Copilot's failClosed cannot be set from user scope",
     )
+    # What is writable, not what is granted: a lone `.git` grant opens nothing.
+    if add_cwd or readwrite:
+        findings.add(
+            "posture-nested-git-hooks",
+            Fidelity.UNSUPPORTED,
+            "posture",
+            COPILOT_NESTED_GIT_HOOKS_WARNING,
+        )
 
     sandbox = SandboxPolicy(
         readwrite=sorted(readwrite),
@@ -373,7 +383,7 @@ def _literal_below_root(pattern: str) -> bool:
 
     ponytail: a shallow prefix such as `/Users/**/x` passes, yet Copilot may still
     meet unreadable directories there and refuse every command; only `/` and `~`
-    themselves are known to (catalog S36).
+    themselves are known to (twsrt-catalog copilot-cli S36).
     """
     parts = Path(pattern).parts
     literal_below_root = 0

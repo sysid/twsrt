@@ -70,7 +70,50 @@ CODES: dict[str, str] = {
     "posture-software-checks": "in-process tools are checked in software only",
     "posture-fail-open": "fail-closed is not expressible in user scope",
     "posture-silent-deactivation": "another config layer can silently deactivate the profile",
+    "posture-nested-git-hooks": "git control files outside a granted repository's own .git stay writable",
 }
+
+# ADR 0013 (twsrt-catalog H23, copilot-cli B08): the part of the rule no entry
+# can carry, for Copilot, which protects the session's repository only.
+COPILOT_NESTED_GIT_HOOKS_WARNING = (
+    ".git/config and .git/hooks are write-denied only in the session's repository "
+    "and in each absolute or ~ granted repository that has them at generate time; "
+    "repositories below the launch directory or a write grant, a repository granted "
+    "by a relative path other than '.', a .git/hooks created later, a bare "
+    "repository, submodule git directories (.git/modules), a core.hooksPath "
+    "directory, and .git/commondir or a worktree's .git file, which point git at "
+    "another git directory, stay writable, so a sandboxed command can plant a hook "
+    "that runs unsandboxed"
+)
+
+# ADR 0013, for srt and Claude Code, which runs on it. srt 0.0.83 write-denies
+# .git/hooks and .git/config below its cwd, on macOS by pattern (any depth, also
+# later; verified, twsrt-catalog claude-code S39), on Linux by a scan at launch
+# whose default depth 3 reaches repositories one directory down (source only:
+# macGetMandatoryDenyEntries, linuxGetMandatoryDenyPaths). Claude Code 2.1.337
+# bundles the same code, not probed (twsrt-catalog claude-code Q15).
+SRT_NESTED_GIT_HOOKS_WARNING = (
+    ".git/config and .git/hooks are write-denied in the launch directory's "
+    "repository and in repositories below it (on Linux only those present at "
+    "launch, at most one directory down), and in each absolute or ~ granted "
+    "repository that has them at generate time; repositories below a write grant "
+    "outside the launch directory, a repository granted by a relative path other "
+    "than '.', a .git/hooks created later in a granted repository, a bare "
+    "repository, submodule git directories (.git/modules), a core.hooksPath "
+    "directory, and .git/commondir or a worktree's .git file, which point git at "
+    "another git directory, stay writable, so a sandboxed command can plant a hook "
+    "that runs unsandboxed"
+)
+
+# ADR 0013, twsrt-catalog codex B08 (verified with codex 0.172.0): Codex
+# protects the whole .git, but only directly under each writable root.
+CODEX_NESTED_GIT_HOOKS_WARNING = (
+    "Codex makes .git read-only only directly under each writable root; "
+    "repositories below the launch directory or a write grant, the session's "
+    "repository when it lies inside another writable root such as /tmp or $TMPDIR, "
+    "a bare repository and a core.hooksPath directory stay writable, so a sandboxed "
+    "command can plant a hook that runs unsandboxed"
+)
 
 
 @dataclass(frozen=True)

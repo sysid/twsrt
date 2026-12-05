@@ -13,7 +13,7 @@ from typing import Any
 import tomlkit
 
 from twsrt.lib.capabilities import resolve_features
-from twsrt.lib.fidelity import Fidelity, Finding
+from twsrt.lib.fidelity import CODEX_NESTED_GIT_HOOKS_WARNING, Fidelity, Finding
 from twsrt.lib.models import AppConfig, DiffResult
 from twsrt.lib.policy import Policy, without_port
 
@@ -273,6 +273,14 @@ def _translate(
             Fidelity.UNSUPPORTED,
             "features.network_proxy",
             NETWORK_PROXY_OVERRIDE_WARNING,
+        ),
+        # Unconditional: the launch directory, /tmp and $TMPDIR are always
+        # writable roots, and a workspace such as ~/dev holds repositories below.
+        _finding(
+            "posture-nested-git-hooks",
+            Fidelity.UNSUPPORTED,
+            "posture",
+            CODEX_NESTED_GIT_HOOKS_WARNING,
         ),
     ]
     fs = policy.filesystem
