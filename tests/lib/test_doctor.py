@@ -173,9 +173,9 @@ def test_path_below_an_already_listed_directory_is_redundant(tmp_path: Path) -> 
         {
             "base": (
                 '{"filesystem": {"read": {"default": "allow"},'
-                ' "write": {"allow": ["~/dev/los"]}}}'
+                ' "write": {"allow": ["~/dev/work"]}}}'
             ),
-            "work": '{"filesystem": {"write": {"allow": ["~/dev/los/instructions"]}}}',
+            "work": '{"filesystem": {"write": {"allow": ["~/dev/work/instructions"]}}}',
         },
         '[profiles.default]\nfragments = ["base", "work"]\n',
     )
@@ -187,7 +187,7 @@ def test_path_below_an_already_listed_directory_is_redundant(tmp_path: Path) -> 
     assert findings[0].location == "policy/work.jsonc"
     assert findings[0].message == "filesystem.write.allow: 1 entry already covered"
     assert findings[0].items == (
-        "'~/dev/los/instructions' by '~/dev/los' (policy/base.jsonc)",
+        "'~/dev/work/instructions' by '~/dev/work' (policy/base.jsonc)",
     )
 
 

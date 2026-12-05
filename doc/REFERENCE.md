@@ -1155,7 +1155,7 @@ deny root is probed as srt receives it.
   | `**/.github/workflows/**` | `.github/workflows/probe` |
 
   Convertible globs are `**/x` and `<prefix>/**/x` with a literal absolute
-  or `~` prefix (`/**/.env`, `~/dev/los/**/.env`). A relative `**/x` matches
+  or `~` prefix (`/**/.env`, `~/dev/work/**/.env`). A relative `**/x` matches
   below the launch cwd, so the scratch directory serves. An anchored glob
   needs its witness below the prefix (compared as real paths, like srt) and
   inside a writable root: the scratch directory if the prefix covers it

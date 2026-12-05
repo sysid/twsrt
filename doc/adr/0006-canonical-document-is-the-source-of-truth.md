@@ -84,4 +84,4 @@ passed verbatim into Claude's `sandbox.filesystem.allowWrite`. Claude anchors th
 settings-file root, so in `~/.claude/settings.json` they grant `~/.claude` and `~/.claude/.git`
 instead of the project — a **widening**, and a divergence from srt, where they mean the launch
 directory. Observed in a live session's sandbox config (`allowOnly` contained
-`/Users/Q187392/.claude` and `/Users/Q187392/.claude/.git`). Fix pending; see ADR 0002.
+`/Users/x/.claude` and `/Users/x/.claude/.git`). Fix pending; see ADR 0002.

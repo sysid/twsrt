@@ -51,7 +51,7 @@ The real policy contains the relative entries `.` and `.git`. On route B, in
 sandbox config showed exactly that:
 
 ```
-allowOnly: [ ".", …, "/Users/Q187392/.claude", "/Users/Q187392/.claude/.git", … ]
+allowOnly: [ ".", …, "/Users/x/.claude", "/Users/x/.claude/.git", … ]
              ▲               ▲                          ▲
    Claude's own cwd   from twsrt's "."          from twsrt's ".git"
 ```

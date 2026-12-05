@@ -419,15 +419,15 @@ class TestDeriveAnchoredWriteDenyGlob:
     def test_home_glob_is_witnessed_below_an_allow_write_dir_inside_it(
         self, tmp_path: Path
     ) -> None:
-        # Launched elsewhere: the scratch dir is outside ~/dev/los, so the
-        # witness needs its own directory in the writable ~/dev/los.
-        (tmp_path / "dev" / "los").mkdir(parents=True)
+        # Launched elsewhere: the scratch dir is outside ~/dev/work, so the
+        # witness needs its own directory in the writable ~/dev/work.
+        (tmp_path / "dev" / "work").mkdir(parents=True)
         scratch = tmp_path / "elsewhere"
         scratch.mkdir()
         created: list[Path] = []
 
         probes = derive_probes(
-            _srt({"allowWrite": ["~/dev/los"], "denyWrite": ["~/dev/los/**/.env"]}),
+            _srt({"allowWrite": ["~/dev/work"], "denyWrite": ["~/dev/work/**/.env"]}),
             tmp_path,
             tmp_path,
             scratch,
@@ -435,20 +435,20 @@ class TestDeriveAnchoredWriteDenyGlob:
         )
 
         [probe] = _by_kind(probes, "write-deny")
-        assert created == [tmp_path / "dev" / "los" / ".twsrt-test-0"]
+        assert created == [tmp_path / "dev" / "work" / ".twsrt-test-0"]
         assert probe.artifact == created[0] / ".env"
         assert probe.expect is Expect.DENY
 
     def test_glob_prefix_inside_a_writable_root_is_witnessed_there(
         self, tmp_path: Path
     ) -> None:
-        (tmp_path / "dev" / "los").mkdir(parents=True)
+        (tmp_path / "dev" / "work").mkdir(parents=True)
         scratch = tmp_path / "elsewhere"
         scratch.mkdir()
         created: list[Path] = []
 
         probes = derive_probes(
-            _srt({"allowWrite": ["~/dev"], "denyWrite": ["~/dev/los/**/.env"]}),
+            _srt({"allowWrite": ["~/dev"], "denyWrite": ["~/dev/work/**/.env"]}),
             tmp_path,
             tmp_path,
             scratch,
@@ -456,7 +456,7 @@ class TestDeriveAnchoredWriteDenyGlob:
         )
 
         [probe] = _by_kind(probes, "write-deny")
-        assert created == [tmp_path / "dev" / "los" / ".twsrt-test-0"]
+        assert created == [tmp_path / "dev" / "work" / ".twsrt-test-0"]
         assert probe.artifact == created[0] / ".env"
 
     def test_glob_prefix_reached_through_a_symlink_counts_as_inside(
@@ -523,12 +523,12 @@ class TestDeriveAnchoredWriteDenyGlob:
     def test_without_a_scratch_factory_a_new_directory_is_never_created(
         self, tmp_path: Path
     ) -> None:
-        (tmp_path / "dev" / "los").mkdir(parents=True)
+        (tmp_path / "dev" / "work").mkdir(parents=True)
         scratch = tmp_path / "elsewhere"
         scratch.mkdir()
 
         probes = derive_probes(
-            _srt({"allowWrite": ["~/dev/los"], "denyWrite": ["~/dev/los/**/.env"]}),
+            _srt({"allowWrite": ["~/dev/work"], "denyWrite": ["~/dev/work/**/.env"]}),
             tmp_path,
             tmp_path,
             scratch,
@@ -536,7 +536,7 @@ class TestDeriveAnchoredWriteDenyGlob:
 
         [probe] = _by_kind(probes, "write-deny")
         assert probe.skip_reason is not None
-        assert list((tmp_path / "dev" / "los").iterdir()) == []
+        assert list((tmp_path / "dev" / "work").iterdir()) == []
 
 
 class TestDeriveWriteAllow:

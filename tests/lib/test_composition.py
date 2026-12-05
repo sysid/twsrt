@@ -50,7 +50,7 @@ def test_compose_documents_sorts_string_lists_so_fragment_order_is_irrelevant() 
     )
     work = (
         fragment("work"),
-        {"network": {"allowedDomains": ["bmw.ghe.com", "anthropic.com"]}},
+        {"network": {"allowedDomains": ["corp.example.com", "anthropic.com"]}},
     )
 
     set_paths = ("/network/allowedDomains", "/ignoreViolations/*")
@@ -61,7 +61,7 @@ def test_compose_documents_sorts_string_lists_so_fragment_order_is_irrelevant() 
     assert base_first == work_first
     assert base_first["network"]["allowedDomains"] == [
         "anthropic.com",
-        "bmw.ghe.com",
+        "corp.example.com",
         "github.com",
         "pypi.org",
     ]
