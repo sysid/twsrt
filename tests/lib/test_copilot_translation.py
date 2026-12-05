@@ -390,3 +390,97 @@ def test_no_masked_secret_reaches_any_target_silently(
 
     jetbrains = CopilotJetbrainsGenerator()
     assert _handled(set(), jetbrains.findings(pol, config))
+
+
+class TestNestedRepositoriesPosture:
+    """twsrt-catalog H23: only a granted repository's own .git/config and
+    .git/hooks are write-denied (ADR 0013). Repositories below a grant, a
+    repository without .git/hooks and core.hooksPath stay open in every
+    target. Below the launch directory it depends on the agent: Copilot
+    protects the session's repository only, Codex only the .git directly under
+    each writable root (twsrt-catalog codex B08, verified with codex 0.172.0),
+    and srt, also Claude Code's engine, every repository below it (verified
+    for srt 0.0.83 on macOS, twsrt-catalog claude-code S39)."""
+
+    GRANT = {"filesystem": {"write": {"allow": ["~/work"]}}}
+    POSTURE = ("posture-nested-git-hooks", "unsupported", "posture")
+
+    def test_reported_for_claude_and_both_copilot_targets(self, tmp_path: Path) -> None:
+        pol = policy(self.GRANT)
+        jetbrains = AppConfig(copilot_jetbrains_xml_paths=[tmp_path / "c.xml"])
+        assert self.POSTURE in codes(ClaudeGenerator().findings(pol, AppConfig()))
+        assert self.POSTURE in codes(
+            CopilotGenerator().findings(pol, settings_config(tmp_path))
+        )
+        assert self.POSTURE in codes(
+            CopilotJetbrainsGenerator().findings(pol, jetbrains)
+        )
+
+    def test_reported_for_codex_which_protects_only_the_top_level_git(
+        self, tmp_path: Path
+    ) -> None:
+        # a repository below a writable root, or the session's repository inside
+        # another writable root such as $TMPDIR, keeps its hooks writable under
+        # Codex too
+        config = AppConfig(codex_config_path=tmp_path / "config.toml")
+        findings = CodexGenerator().findings(policy(self.GRANT), config)
+        assert self.POSTURE in codes(findings)
+        message = next(f.message for f in findings if f.code == self.POSTURE[0])
+        assert "writable root" in message
+
+    def test_reported_without_a_write_grant_where_the_launch_directory_is_writable(
+        self, tmp_path: Path
+    ) -> None:
+        # Claude Code and Codex always write the launch directory, and a
+        # workspace such as ~/dev holds repositories below it
+        codex = AppConfig(codex_config_path=tmp_path / "config.toml")
+        assert self.POSTURE in codes(ClaudeGenerator().findings(policy(), AppConfig()))
+        assert self.POSTURE in codes(CodexGenerator().findings(policy(), codex))
+
+    def test_not_reported_for_copilot_without_a_write_grant(
+        self, tmp_path: Path
+    ) -> None:
+        # Copilot writes the launch directory only with the "." grant
+        jetbrains = AppConfig(copilot_jetbrains_xml_paths=[tmp_path / "c.xml"])
+        assert self.POSTURE not in codes(
+            CopilotGenerator().findings(policy(), settings_config(tmp_path))
+        )
+        assert self.POSTURE not in codes(
+            CopilotJetbrainsGenerator().findings(policy(), jetbrains)
+        )
+
+    def test_reported_for_srt_with_a_write_grant(self) -> None:
+        # srt writes only what is granted; a repository below ~/work keeps
+        # its hooks writable, since srt protects repositories below the
+        # launch directory, not below a grant
+        assert self.POSTURE in codes(
+            translate_srt(policy(self.GRANT), frozenset({"deny"})).findings
+        )
+
+    def test_not_reported_for_srt_without_a_write_grant(self) -> None:
+        assert self.POSTURE not in codes(
+            translate_srt(policy(), frozenset({"deny"})).findings
+        )
+
+    def test_claude_and_srt_say_their_engine_protects_repositories_below_the_launch_directory(
+        self,
+    ) -> None:
+        # srt 0.0.83 denies **/.git/hooks/** and **/.git/config below its cwd
+        # (twsrt-catalog claude-code S39); Claude Code 2.1.337 bundles the same
+        # code. Copilot's warning would overstate it.
+        pol = policy(self.GRANT)
+        claude = ClaudeGenerator().findings(pol, AppConfig())
+        srt = translate_srt(pol, frozenset({"deny"})).findings
+        for findings in (claude, srt):
+            message = next(f.message for f in findings if f.code == self.POSTURE[0])
+            assert "repositories below it" in message
+            assert "below a write grant outside the launch directory" in message
+
+    def test_not_reported_for_copilot_when_only_dot_git_is_granted(
+        self, tmp_path: Path
+    ) -> None:
+        # Copilot grants .git itself, so the entry makes nothing writable
+        only_git = policy({"filesystem": {"write": {"allow": [".git"]}}})
+        assert self.POSTURE not in codes(
+            CopilotGenerator().findings(only_git, settings_config(tmp_path))
+        )

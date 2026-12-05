@@ -6,6 +6,7 @@ from pathlib import Path
 
 from tests.lib.policies import policy
 from twsrt.lib.copilot_sandbox import SandboxPolicy, build_policy
+from twsrt.lib.fidelity import COPILOT_NESTED_GIT_HOOKS_WARNING
 from twsrt.lib.models import AppConfig
 
 HOME = str(Path.home())
@@ -351,7 +352,10 @@ class TestCliNativePaths:
         assert "config/app.toml" in policy.readonly
         assert "docs" in policy.readonly
         assert policy.readwrite == ["build"]
-        assert not any("relative" in w for w in warnings)
+        # the posture warning (ADR 0013) names relative grants, not these rules
+        assert not any(
+            "relative" in w for w in warnings if w != COPILOT_NESTED_GIT_HOOKS_WARNING
+        )
 
     def test_read_grant_of_the_writable_working_directory_is_not_emitted(
         self,

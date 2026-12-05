@@ -3,6 +3,8 @@
 The fragment goes through the real compiler, so tests see what generators
 see in production: implied write denies, the derived network mode, sorted
 lists. Reads are allowed by default unless the fragment states otherwise.
+No path exists, so the granted-repository denies (ADR 0013) never depend on
+the machine running the tests.
 """
 
 from pathlib import Path
@@ -22,4 +24,4 @@ def policy(fragment: dict[str, Any] | None = None) -> Policy:
         else:
             document[section] = value
     fragments = [(SourceFragment("test", Path("test.jsonc")), document)]
-    return compile_policy("default", fragments).policy
+    return compile_policy("default", fragments, existing=lambda _: False).policy

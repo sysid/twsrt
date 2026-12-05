@@ -30,7 +30,7 @@ def compiled(fragment: dict[str, Any]) -> Policy:
         else:
             document[section] = value
     fragments = [(SourceFragment("f", Path("f.jsonc")), document)]
-    return compile_policy("default", fragments).policy
+    return compile_policy("default", fragments, existing=lambda _: False).policy
 
 
 def codes(translation) -> set[tuple[str, Fidelity, str]]:
@@ -57,7 +57,11 @@ class TestFilesystem:
             "allowWrite": [".", "~/dev"],
             "denyWrite": ["**/.env", "~/secrets", "~/vault/*.key"],
         }
-        assert translate(policy, DENY).findings == ()
+        # every rule maps exactly; only the git-hooks posture of the write
+        # grants is reported (ADR 0013)
+        assert codes(translate(policy, DENY)) == {
+            ("posture-nested-git-hooks", Fidelity.UNSUPPORTED, "posture")
+        }
 
     def test_required_lists_are_present_when_empty(self) -> None:
         document = translate(compiled({}), DENY).document

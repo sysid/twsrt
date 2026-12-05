@@ -129,7 +129,7 @@ Why the launch line works: [Claude per-project launch premise](#claude-per-proje
 ```
  config.toml ──► load + validate ──► resolve profile ──► parse + validate JSONC ──► compose
                                                                                      │
-          derive network mode ◄── policy-file denies ◄── implied write denies ◄──────┘
+ derive network mode ◄── granted-repo denies ◄── policy-file denies ◄── implied denies ◄┘
                   │
                   ▼
    compiled policy (policy.json) ──► Policy model ──► generators ──► target files + findings
@@ -190,6 +190,16 @@ heuristic: it could conceal an authoring error.
 (`AppConfig.policy_files`), absolute (`~/…` under the home directory) and, behind a symlink,
 also as the real path. Why: [ADR 0001](adr/0001-deny-read-implies-deny-write.md),
 [ADR 0008](adr/0008-policy-files-are-write-denied.md).
+
+**Granted repositories keep their git control files.** For every absolute or `~` literal
+`write.allow` entry `P`, also spelled `P/**`, `P/.git/config` and `P/.git/hooks` are added to
+`write.deny` if they exist at generate time and are not granted themselves, by either spelling;
+behind a symlink also as the real path. A grant twsrt cannot look into, or whose real path is no
+literal rule, fails compilation. The agents protect them only in the session's repository (srt
+and Claude Code also below the launch directory); a hook planted in a granted repository outside
+it runs unsandboxed at the user's next `git` command there. Repositories below a grant stay open
+in every target, Codex included, and below the launch directory in Copilot and Codex:
+`posture-nested-git-hooks`. Why: [ADR 0013](adr/0013-granted-repositories-keep-git-control-files.md).
 
 **Network mode is explicit.** The compiled policy always states `network.mode`, so no generator
 infers "no network" from an empty list, whose meaning differs per vendor.
@@ -300,6 +310,7 @@ target. `doctor` reports an entry that matches no finding in any profile (`stale
 | `posture-software-checks` | in-process tools are checked in software only |
 | `posture-fail-open` | fail-closed is not expressible in user scope |
 | `posture-silent-deactivation` | another config layer can silently deactivate the profile |
+| `posture-nested-git-hooks` | git control files outside a granted repository's own `.git` stay writable ([ADR 0013](adr/0013-granted-repositories-keep-git-control-files.md)) |
 
 ## Credential features
 

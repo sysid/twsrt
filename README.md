@@ -355,6 +355,7 @@ sandboxes. [Sandbox probes](doc/REFERENCE.md#sandbox-probes).
 | srt anchors relative paths and `**/x` at its launch directory | `"**/.env"` protects nothing outside the launch directory | Use `~/` or absolute prefixes for rules that must hold everywhere |
 | Codex `sandbox_mode` in another config layer | The twsrt profile is silently ignored | `codex doctor` after changing Codex config |
 | Codex `--disable network_proxy` or `features.network_proxy = false` in another config layer | Domain rules ignored, unrestricted egress | Never disable the proxy; twsrt checks only the `config.toml` it writes |
+| A write grant on, or an agent launched in, a parent of git repositories (`~/dev`) | Every agent leaves `.git/hooks` writable in each repository below a grant, and Copilot and Codex also below the launch directory: a planted hook runs unsandboxed at your next `git` command there | Grant repositories one by one and launch in a repository; twsrt then write-denies the granted ones' `.git/config` and `.git/hooks` ([ADR 0013](doc/adr/0013-granted-repositories-keep-git-control-files.md)) |
 | `extensions.srt` and `extensions.claude` pass keys unjudged | `enableWeaker*` and `ignoreViolations` weaken the sandbox | Review every extension key |
 
 Threat model, rationale and every known gap: [SECURITY_CONCEPT.md](SECURITY_CONCEPT.md).
