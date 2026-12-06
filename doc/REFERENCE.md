@@ -29,6 +29,7 @@ rationale are in [SECURITY_CONCEPT.md](../SECURITY_CONCEPT.md).
 - [Invariants](#invariants)
 - [Extending twsrt](#extending-twsrt)
 - [After an srt upgrade](#after-an-srt-upgrade)
+- [After an agent upgrade](#after-an-agent-upgrade)
 - [Scope and roadmap](#scope-and-roadmap)
 
 ## Configuration
@@ -1496,6 +1497,27 @@ that version. To move to a new version `<new>`, from a plain terminal:
    [Sandbox probes](#sandbox-probes)).
 6. Set `SRT_VERSION := <new>` in the Makefile; `make srt-schema-check` passes
    without arguments again.
+
+## After an agent upgrade
+
+Each generator encodes what one agent release does with a native setting; the findings and their
+messages state those assumptions. An agent release can change them silently. After upgrading
+Claude Code, Codex, Copilot CLI or the Copilot JetBrains plugin:
+
+1. `twsrt diff <target>`: exit `1` means drift or an error. Only a `<target>: N missing, M extra`
+   line means the target file no longer matches; `policy: drift` means a fresh compile differs
+   from the `policy.json` the last `-w` wrote, which no agent release causes. Check each `+`/`-`
+   entry against the release notes before re-generating. If the release renamed or moved an owned
+   key, `generate -w` writes the old key back: the next diff is clean, but the agent ignores that
+   key and its rule is not enforced. Teach the generator the new key first
+   ([Extending twsrt](#extending-twsrt)); re-generate with `-w` only once twsrt writes keys the
+   release reads.
+2. `twsrt generate <target> --findings`: read the release notes for every sandbox setting a
+   finding of that target names. A changed default, a new switch or a changed meaning makes the
+   finding, or the translation behind it, stale.
+3. `twsrt test` runs its probes under standalone srt only ([Sandbox probes](#sandbox-probes)).
+   It does not exercise Claude Code's bundled sandbox, Codex or Copilot, so a release that
+   changes their enforcement is noticed through step 2, not by a failing probe.
 
 ## Scope and roadmap
 

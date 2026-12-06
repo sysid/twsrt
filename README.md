@@ -425,4 +425,5 @@ make srt-schema-check   # installed srt = SRT_VERSION, the srt extension key tab
 node scripts/diagrams.mjs   # re-render the README diagrams in doc/diagrams/
 ```
 
-After an srt upgrade follow [REFERENCE: After an srt upgrade](doc/REFERENCE.md#after-an-srt-upgrade).
+After an srt upgrade follow [REFERENCE: After an srt upgrade](doc/REFERENCE.md#after-an-srt-upgrade);
+after an agent upgrade, [REFERENCE: After an agent upgrade](doc/REFERENCE.md#after-an-agent-upgrade).
