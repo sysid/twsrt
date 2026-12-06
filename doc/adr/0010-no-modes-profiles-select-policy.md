@@ -106,7 +106,8 @@ absent versus `[]`.
    *Extended 2026-11-29:* the fixed posture also includes `sandbox.failIfUnavailable: true` and
    `sandbox.network.strictAllowlist: true`. Claude's defaults fail open and send an unlisted
    host to the permission mode, so the srt intent (no sandbox → no command; unlisted host → denied)
-   needs both keys (`twsrt-catalog H1`, `twsrt-catalog H10`).
+   needs both keys: Claude Code treats an empty allow list as "ask", not as "no network", and
+   runs unsandboxed when its sandbox cannot start unless `failIfUnavailable` is set.
 6. **Claude gets one real file.** `claude_settings` names the file Claude reads
    (`~/.claude/settings.json`; any other file name is a load error) and is written in place by the
    selective merge. The symlink anchor, migration and `[claude_sync]` are removed. `diff` therefore

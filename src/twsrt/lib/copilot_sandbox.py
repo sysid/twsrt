@@ -18,8 +18,8 @@ from twsrt.lib.policy import HostRule, PathRule, Policy, without_port
 from twsrt.lib.srt import rendered_hosts
 
 
-# Copilot refuses every command once a denied glob matches more
-# (twsrt-catalog copilot-cli B09).
+# Copilot refuses every command once a denied glob matches more (Copilot CLI
+# 1.0.117: "matches more than 100 paths; narrow the glob").
 GLOB_MATCH_LIMIT = 100
 
 SOFTWARE_ONLY_WARNING = (
@@ -54,7 +54,7 @@ def build_policy(
     """Translate the policy into Copilot's sandbox content plus findings for *target*."""
     findings = _Findings(target)
     fs = policy.filesystem
-    # Verified for the CLI only (twsrt-catalog copilot-cli S36, S37); JetBrains keeps
+    # Verified for the CLI only (Copilot CLI 1.0.117, macOS); JetBrains keeps
     # FR-005/FR-006.
     cli = target == "copilot"
     denied: set[str] = set()
@@ -94,7 +94,8 @@ def build_policy(
             continue
         if _inside_write_grant(rule.text, add_cwd, readwrite):
             # Copilot lets a read-only entry beat an equal or covering read/write
-            # grant (twsrt-catalog copilot-cli B07, B10, S38); srt never lets a read
+            # grant (Copilot sandbox docs; verified with Copilot CLI 1.0.117 on
+            # macOS); srt never lets a read
             # grant take write away, and the write grant reads already.
             continue
         _place(rule, readonly, findings, deny=False, cli=cli)
@@ -383,7 +384,7 @@ def _literal_below_root(pattern: str) -> bool:
 
     ponytail: a shallow prefix such as `/Users/**/x` passes, yet Copilot may still
     meet unreadable directories there and refuse every command; only `/` and `~`
-    themselves are known to (twsrt-catalog copilot-cli S36).
+    themselves are known to (verified with Copilot CLI 1.0.117 on macOS).
     """
     parts = Path(pattern).parts
     literal_below_root = 0

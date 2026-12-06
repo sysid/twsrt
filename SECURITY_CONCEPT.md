@@ -49,6 +49,19 @@ The threat is the agent itself, acting on malicious, hallucinated or overly broa
 
 Assume the agent will occasionally act outside its intended scope, through injection or mistake.
 
+The policy serves seven objectives. Each control twsrt compiles names the objectives it serves
+([REFERENCE: Controls](doc/REFERENCE.md#controls)):
+
+| Objective | Meaning |
+|---|---|
+| O1 | Secrets (credential files, tokens in the environment) are not readable |
+| O2 | Nothing leaves over the network except to allowed hosts |
+| O3 | Nothing is planted that later runs unsandboxed: git hooks, shell startup files, agent configuration |
+| O4 | The agent cannot loosen the policy it runs under |
+| O5 | No damage outside the workspace and the granted paths |
+| O6 | No silent degradation: the sandbox is not off, not fail-open, has no escape hatch, and does not drift from the policy |
+| O7 | No lateral access through OS services: keychain, sockets, IPC |
+
 ## 3. Security principles
 
 ### 3.1 Defense in depth
@@ -463,8 +476,8 @@ plant a hook that runs unsandboxed at the user's next `git` command there:
 | `.git/commondir` and a linked worktree's `.git` file: both point git at another git directory, whose `config` and `hooks` git then uses (gitrepository-layout(5), not probed) | yes; srt on Linux denies the launch directory's own `.git` file | yes | `commondir` no: Codex protects all of a root's `.git`; the worktree file is not probed |
 | A `core.hooksPath` directory | yes | yes | yes |
 
-Codex makes all of `.git` read-only, but only directly under each writable root
-(`twsrt-catalog codex B08`, verified with codex 0.172.0). Claude and Codex report this as
+Codex makes all of `.git` read-only, but only directly under each writable root (verified
+with codex 0.172.0 on macOS, ADR 0013). Claude and Codex report this as
 `posture-nested-git-hooks` on every run, because both always write the launch directory; srt
 reports it when the policy has a write grant, Copilot CLI and Copilot in JetBrains when the policy
 makes a directory writable. twsrt does not chase redirections file by file (`commondir`, a

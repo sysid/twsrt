@@ -10,6 +10,7 @@ rationale are in [SECURITY_CONCEPT.md](../SECURITY_CONCEPT.md).
 - [Configuration](#configuration)
 - [CLI](#cli)
 - [Compiler model](#compiler-model)
+- [Controls](#controls)
 - [Translation table](#translation-table)
 - [Findings](#findings)
 - [Credential features](#credential-features)
@@ -212,44 +213,109 @@ fragments and never a file on disk. `-w` rewrites `policy_output` on every run, 
 is named (`--project` writes `./.twsrt/P/policy.json` instead)
 ([ADR 0012](adr/0012-compiled-policy-is-the-source-of-truth.md)).
 
+## Controls
+
+A control is one security feature twsrt provides, independent of any agent: an invariant twsrt
+always emits (`posture.*`, not part of the policy,
+[ADR 0010](adr/0010-no-modes-profiles-select-policy.md)) or a tunable policy field (named by its
+schema path). Priority: **P0** without it the sandbox is
+theatre, **P1** closes a known leak, **P2** completeness and usability. Objectives are defined in
+[SECURITY_CONCEPT.md §2](../SECURITY_CONCEPT.md#2-threat-model). The table is generated from
+`src/twsrt/lib/controls.py` (`make reference`).
+
+<!-- generated: controls -->
+| Control | Priority | Objectives | Kind | Best-practice default |
+|---|---|---|---|---|
+| `posture.enabled` | P0 | [O6](../SECURITY_CONCEPT.md#2-threat-model) | invariant | on |
+| `posture.fail-closed` | P0 | [O6](../SECURITY_CONCEPT.md#2-threat-model) | invariant | closed |
+| `posture.no-escape-hatch` | P0 | [O6](../SECURITY_CONCEPT.md#2-threat-model) | invariant | off |
+| `posture.persistence-paths` | P0 | [O3](../SECURITY_CONCEPT.md#2-threat-model), [O4](../SECURITY_CONCEPT.md#2-threat-model) | invariant | write-denied |
+| `posture.in-process-tools` | P0 | [O1](../SECURITY_CONCEPT.md#2-threat-model), [O2](../SECURITY_CONCEPT.md#2-threat-model) | invariant | mirrored |
+| `posture.keychain-off` | P1 | [O7](../SECURITY_CONCEPT.md#2-threat-model) | invariant | off |
+| `posture.confine-mcp-lsp-hooks` | P1 | [O1](../SECURITY_CONCEPT.md#2-threat-model), [O2](../SECURITY_CONCEPT.md#2-threat-model), [O3](../SECURITY_CONCEPT.md#2-threat-model) | invariant | on |
+| `filesystem.read.default` | P0 | [O1](../SECURITY_CONCEPT.md#2-threat-model) | tunable | explicit |
+| `filesystem.read.deny` | P0 | [O1](../SECURITY_CONCEPT.md#2-threat-model) | tunable | credential dirs |
+| `filesystem.read.allow` | P1 | — | tunable | — |
+| `filesystem.write.allow` | P0 | [O5](../SECURITY_CONCEPT.md#2-threat-model) | tunable | workspace + tmp |
+| `filesystem.write.deny` | P1 | [O3](../SECURITY_CONCEPT.md#2-threat-model), [O5](../SECURITY_CONCEPT.md#2-threat-model) | tunable | — |
+| `network.mode` | P0 | [O2](../SECURITY_CONCEPT.md#2-threat-model) | tunable | explicit |
+| `network.allow` | P0 | [O2](../SECURITY_CONCEPT.md#2-threat-model) | tunable | allowlist |
+| `network.deny` | P1 | [O2](../SECURITY_CONCEPT.md#2-threat-model) | tunable | — |
+| `network.localBinding` | P2 | [O7](../SECURITY_CONCEPT.md#2-threat-model) | tunable | off |
+| `network.unixSockets` | P2 | [O7](../SECURITY_CONCEPT.md#2-threat-model) | tunable | none |
+| `network.allUnixSockets` | P2 | [O7](../SECURITY_CONCEPT.md#2-threat-model) | tunable | off |
+| `commands.deny` | P1 | [O5](../SECURITY_CONCEPT.md#2-threat-model) | tunable | — |
+| `commands.ask` | P1 | [O5](../SECURITY_CONCEPT.md#2-threat-model) | tunable | push, publish, install |
+| `commands.allow` | P2 | [O6](../SECURITY_CONCEPT.md#2-threat-model) | tunable | — |
+| `credentials.envVars` | P0 | [O1](../SECURITY_CONCEPT.md#2-threat-model) | tunable | deny |
+<!-- end generated -->
+
 ## Translation table
 
-What each target makes of each policy concept, and the finding class when the translation is
-not `exact` (codes in [Findings](#findings)). Copilot = Copilot CLI; JetBrains equals Copilot
-except where noted. Path and host cells of the Copilot column apply with `copilot_settings`; in
-flags-only mode srt enforces paths and hosts, and Copilot reports no path or host finding.
+What each target makes of each control, per input shape: the class, the native form twsrt emits,
+the finding codes it reports ([Findings](#findings)), and where it differs, the value per setup
+(target configuration or host OS). `n/a`: the control means nothing for the target. **gap**: twsrt
+neither provides the control nor reports its absence. Unless a cell names a setup, every target
+is configured (Copilot with `copilot_settings` and `copilot_output`, Codex with `codex_rules`)
+and the value holds on macOS and Linux.
 
-| Policy concept | srt | Claude Code | Codex | Copilot |
-|---|---|---|---|---|
-| `read.default: allow` | exact | exact | exact (`:workspace` base) | **lossy-safe**: default grants only |
-| `read.default: deny` | approx → `denyRead` `~` + `allowRead` `.` and `read.allow`; paths outside `~` stay readable | approx → `permissions.blockReadsOutsideWorkingDirectories` + `allowRead` | exact → `":root" = "deny"` + `:minimal` | exact (native model) |
-| `read.deny` literal | exact `denyRead` + `denyWrite` | exact `Read`/`Edit` deny | exact `deny` | exact `deniedPaths`, relative too (anchored at the session cwd); JetBrains: relative **lossy-unsafe** (dropped) |
-| `read.deny` glob, bounded prefix | exact | exact (rule) | approx (snapshot) | approx (`path-glob-per-launch`); JetBrains: approx (snapshot) |
-| `read.deny` glob, unbounded or relative | exact | exact (rule) | approx | relative or below a literal directory: approx (`path-glob-per-launch`); no literal below `/` or `~` (`/**/x`, `~/**/x`): **lossy-unsafe** (dropped, Copilot would refuse every command); JetBrains: **lossy-unsafe** (dropped) |
-| `read.allow` outside any deny (grant) | exact `allowRead` | exact `allowRead` (absolute/`~`); relative lossy-safe (dropped: Claude anchors it at the settings root) | exact `read` | exact `readonlyPaths`, relative too; glob other than a bounded prefix lossy-safe (dropped); JetBrains: relative lossy-safe (dropped) |
-| `read.allow` inside a deny (carve-out) | exact `allowRead` | as the grant row | exact (more specific wins) | **lossy-safe** (dropped; the deny wins) |
-| `write.allow` | exact `allowWrite` | exact `Edit` allow ([ADR 0002](adr/0002-claude-file-rules-as-permission-rules.md)) | exact workspace root / `write`; `~`, `/`, globs, or equal to a deny: lossy-safe (skipped) | exact `readwritePaths` (relative too) / cwd switch; glob other than a bounded prefix, or equal to a deny: lossy-safe (skipped); JetBrains: relative lossy-safe (skipped) |
-| `write.deny` literal | exact `denyWrite` | exact `Edit` deny | exact `read` | exact `readonlyPaths`, relative too; JetBrains: relative **lossy-unsafe** (dropped) |
-| `write.deny` glob | exact | exact (rule) | **lossy-safe** (becomes `deny`) | approx bounded / **lossy-unsafe** unbounded or relative (Copilot ignores globs outside `deniedPaths`) |
-| `network.mode: off` | exact (empty `allowedDomains`) | exact (`strictAllowlist`, empty list) | exact (proxy on, empty `domains`) | exact (`allowOutbound: false`) |
-| `network.mode: allowlist` | exact | exact | exact (proxy on) | exact (non-empty `allowedHosts`) |
-| host exact / `*.x` allow | exact | exact | exact | exact |
-| host `**.x` | approx → `x` + `*.x` | approx → `x` + `*.x` | exact | approx → `x` + `*.x` |
-| host deny exact `x` | exact | exact | exact | **lossy-safe** (also blocks subdomains) |
-| host allow with `:port` | exact | exact | **lossy-unsafe** (port stripped) | **lossy-unsafe** (port stripped) |
-| host deny with `:port` | exact | exact | lossy-safe (all ports) | lossy-safe (all ports) |
-| CIDR allow | lossy-safe (dropped) | lossy-safe (dropped) | lossy-safe (dropped) | exact |
-| CIDR deny | **lossy-unsafe** (dropped) | **lossy-unsafe** (dropped) | **lossy-unsafe** (dropped) | exact |
-| `network.localBinding` | exact `allowLocalBinding` | approx (macOS only) | lossy-safe (skipped) | **lossy-unsafe** → `allowLocalNetwork` (also permits connecting) |
-| `network.unixSockets` paths | exact | approx (macOS paths; Linux all or none) | exact (absolute files); directories and relative paths lossy-safe (skipped) | lossy-safe (skipped) |
-| `network.allUnixSockets` | exact | approx (as above) | exact `dangerously_allow_all_unix_sockets` | lossy-safe (skipped) |
-| `commands.deny` | unsupported (no command layer) | exact `Bash()` deny | exact `forbidden`; without `codex_rules` **lossy-unsafe** | exact `--deny-tool`; without `copilot_output` **lossy-unsafe**; JetBrains **lossy-unsafe** |
-| `commands.ask` | unsupported (no command layer) | exact `Bash()` ask | approx (Codex prompts by default) | lossy-safe (`--deny-tool`); without `copilot_output` **lossy-unsafe**; JetBrains **lossy-unsafe** |
-| `commands.allow` | exact (nothing to emit) | lossy-safe (not emitted) | lossy-safe (not emitted: would run unsandboxed) | lossy-safe (not emitted) |
-| `credentials` `deny` | exact | exact | exact | exact; without `copilot_output` **lossy-unsafe**; JetBrains **lossy-unsafe** |
-| `credentials` `mask`, `mask` active | approx (experimental; requires `tls-terminate`) | approx | — (not selectable) | approx (experimental); JetBrains **lossy-unsafe** |
-| `credentials` `mask`, `mask` not active | lossy-safe → `deny` | lossy-safe → `deny` | lossy-safe → `deny` | lossy-safe → `deny` |
-| `tls-terminate` active | approx (terminated hosts bypass `HTTPS_PROXY`) | approx (Claude drops `excludeDomains`) | — | — (not selectable; Copilot scopes it natively) |
+The table is generated from `src/twsrt/lib/controls.py`, and `tests/lib/test_matrix.py` runs
+every generator on each row's fixture policy and fails when the findings differ from the cell.
+The native form is documentation only; golden fixtures pin the generated files.
+
+<!-- generated: translation-table -->
+| Control | Shape | srt | Claude Code | Codex | Copilot CLI | Copilot JetBrains |
+|---|---|---|---|---|---|---|
+| `posture.enabled` | fixed | exact → srt is the sandbox | exact → `sandbox.enabled: true` | unsupported → profile with `sandbox_mode`; network proxy feature on (`posture-silent-deactivation`): another config layer can switch the profile or the proxy off | exact → `sandbox.enabled: true`; flags only (no `copilot_settings`): n/a: srt enforces it | exact → sandbox enabled |
+| `posture.fail-closed` | fixed | exact → srt refuses to run without its backend | exact → `sandbox.failIfUnavailable: true` | exact → fails closed by default | unsupported (`posture-fail-open`): `failClosed` is managed scope only; flags only (no `copilot_settings`): n/a: srt enforces it | unsupported (`posture-fail-open`): `failClosed` is managed scope only |
+| `posture.no-escape-hatch` | fixed | exact → no escape hatch | exact → `sandbox.allowUnsandboxedCommands: false` | exact → `.rules` only `forbidden`, never `allow` | exact → `sandbox.allowBypass: false`; flags only (no `copilot_settings`): n/a: srt enforces it | exact → bypass off |
+| `posture.persistence-paths` | git control files of repositories the agent can write | unsupported → granted repositories' `.git/config`, `.git/hooks` write-denied (`posture-nested-git-hooks`): ADR 0013; repositories below a grant stay writable | unsupported → as srt (`posture-nested-git-hooks`): ADR 0013 | unsupported → `.git` read-only directly under each writable root (`posture-nested-git-hooks`): ADR 0013 | unsupported → `readonlyPaths` for granted repositories' git control files (`posture-nested-git-hooks`): ADR 0013; flags only (no `copilot_settings`): n/a: srt enforces it | unsupported → as Copilot (`posture-nested-git-hooks`): ADR 0013 |
+| `posture.persistence-paths` | twsrt's own policy files | exact → write-denied in every compile: ADR 0008 | exact → as srt: ADR 0008 | exact → as srt: ADR 0008 | exact → as srt: ADR 0008 | exact → as srt: ADR 0008 |
+| `posture.persistence-paths` | the agent's own configuration file | exact → srt settings are a policy file: ADR 0008 | **gap**: Claude settings are not write-denied and no finding says so | **gap**: Codex config.toml is not write-denied and no finding says so | exact → Copilot's sandbox protects its own settings; flags only (no `copilot_settings`): n/a: srt enforces it | **gap**: github-copilot.xml is not write-denied by twsrt; whether the plugin protects it is not known; no finding says so |
+| `posture.in-process-tools` | built-in file and fetch tools | n/a: srt runs commands only | exact → `Read()`, `Edit()`, `WebFetch()` permission rules mirror the policy: checked by Claude Code in software (ADR 0002) | **gap** → file tools confined by the sandbox: web search runs outside the sandbox and no finding says so | unsupported → built-in tools follow the sandbox policy in software (`posture-software-checks`); flags only (no `copilot_settings`): exact → `--deny-tool`, `--deny-url` | unsupported → software checks; web fetch not restricted (`posture-software-checks`, `posture-unconfined-tools`) |
+| `posture.keychain-off` | macOS keychain items | on macOS: unsupported (`posture-keychain-readable`): the profile always allows the keychain service; on Linux: n/a: no macOS keychain; Linux secret services not assessed | on macOS: unsupported (`posture-keychain-readable`): runs on the srt profile; on Linux: n/a: no macOS keychain; Linux secret services not assessed | on macOS: unsupported (`posture-keychain-readable`): readable whenever network is enabled, which twsrt always emits; on Linux: n/a: no macOS keychain; Linux secret services not assessed | exact → `sandbox.keychainAccess: false`; flags only (no `copilot_settings`): n/a: srt's keychain posture applies | exact → `sandboxKeychainAccess: false` |
+| `posture.confine-mcp-lsp-hooks` | MCP servers, LSP servers, hooks | n/a: srt runs commands only | unsupported (`posture-unconfined-tools`): MCP servers and hooks run outside the sandbox | unsupported (`posture-unconfined-tools`): MCP servers and hooks run outside the sandbox | exact → `sandboxMcpServers`, `sandboxLspServers`, `sandboxExtensions`; flags only (no `copilot_settings`): n/a: srt confines what it launches | unsupported (`posture-unconfined-tools`): no LSP or extension sandbox switch |
+| `filesystem.read.default` | `allow` | exact | exact | exact → `:workspace` base | lossy-safe → default grants only (`read-default-grants-only`); flags only (no `copilot_settings`): n/a: srt enforces it | lossy-safe → default grants only (`read-default-grants-only`) |
+| `filesystem.read.default` | `deny` | approx → `denyRead` `~` + `allowRead` `.` and `read.allow` (`read-default-roots`): paths outside `~` stay readable | approx → `permissions.blockReadsOutsideWorkingDirectories` + `allowRead` (`read-default-workdir`) | exact → `":root" = "deny"` + `:minimal` | exact → native model; flags only (no `copilot_settings`): n/a: srt enforces it | exact → native model |
+| `filesystem.read.deny` | literal path | exact → `denyRead` + `denyWrite` | exact → `Read`/`Edit` deny | exact → `deny` | exact → `deniedPaths`; flags only (no `copilot_settings`): n/a: srt enforces it | exact → `deniedPaths` |
+| `filesystem.read.deny` | relative path | exact | exact | exact | exact → `deniedPaths`, anchored at the session cwd; flags only (no `copilot_settings`): n/a: srt enforces it | **lossy-unsafe** → dropped (`path-relative-dropped`) |
+| `filesystem.read.deny` | glob without `**` below a literal directory | exact | exact → rule | approx → snapshot (`path-glob-snapshot`) | approx → expanded per launch (`path-glob-per-launch`); flags only (no `copilot_settings`): n/a: srt enforces it | approx → snapshot (`path-glob-snapshot`) |
+| `filesystem.read.deny` | glob with `**` below a literal directory | exact | exact → rule | approx → snapshot (`path-glob-snapshot`) | approx → expanded per launch (`path-glob-per-launch`); flags only (no `copilot_settings`): n/a: srt enforces it | **lossy-unsafe** → dropped (`path-glob-dropped`): JetBrains paths take no `**` |
+| `filesystem.read.deny` | glob with no literal below `/` or `~` | on macOS: exact; on Linux: **gap**: srt on Linux skips such a glob silently; twsrt reports nothing | on macOS: exact → rule; on Linux: **gap**: the sandbox on Linux skips such a glob silently; twsrt reports nothing | approx → snapshot (`path-glob-snapshot`): on Linux Codex then stops every command, which the class does not say | **lossy-unsafe** → dropped (`path-glob-dropped`): Copilot would refuse every command; flags only (no `copilot_settings`): n/a: srt enforces it | **lossy-unsafe** → dropped (`path-glob-dropped`) |
+| `filesystem.read.deny` | relative glob | exact | exact → rule | approx (`path-glob-snapshot`) | approx → expanded per launch (`path-glob-per-launch`); flags only (no `copilot_settings`): n/a: srt enforces it | **lossy-unsafe** → dropped (`path-glob-dropped`) |
+| `filesystem.read.allow` | grant outside any deny | exact → `allowRead` | exact → `allowRead` | exact → `read` | exact → `readonlyPaths`; flags only (no `copilot_settings`): n/a: srt enforces it | exact → `readonlyPaths` |
+| `filesystem.read.allow` | relative grant | exact → `allowRead` | lossy-safe → dropped (`path-relative-dropped`): Claude anchors it at the settings root | exact → `read` | exact → `readonlyPaths`; flags only (no `copilot_settings`): n/a: srt enforces it | lossy-safe → skipped (`path-allow-skipped`) |
+| `filesystem.read.allow` | grant inside a deny | exact → `allowRead` | exact → `allowRead` | exact → more specific wins | lossy-safe → dropped; the deny wins (`read-carve-out-dropped`); flags only (no `copilot_settings`): n/a: srt enforces it | lossy-safe → dropped; the deny wins (`read-carve-out-dropped`) |
+| `filesystem.write.allow` | absolute path | exact → `allowWrite` | exact → `Edit` allow (ADR 0002) | exact → workspace root | exact → `readwritePaths`; flags only (no `copilot_settings`): n/a: srt enforces it | exact → `readwritePaths` |
+| `filesystem.write.allow` | relative path | exact → `allowWrite` | exact → `Edit` allow, anchored at the launch cwd | exact → `write` | exact → `readwritePaths`; flags only (no `copilot_settings`): n/a: srt enforces it | lossy-safe → skipped (`path-allow-skipped`) |
+| `filesystem.write.allow` | `~` | exact → `allowWrite` | exact → `Edit` allow | lossy-safe → skipped (`path-allow-skipped`) | exact → `readwritePaths`; flags only (no `copilot_settings`): n/a: srt enforces it | exact → `readwritePaths` |
+| `filesystem.write.allow` | glob | exact → `allowWrite` | exact → `Edit` allow | lossy-safe → skipped (`path-allow-skipped`) | lossy-safe → dropped (`path-glob-dropped`); flags only (no `copilot_settings`): n/a: srt enforces it | lossy-safe → dropped (`path-glob-dropped`) |
+| `filesystem.write.allow` | covered by a write deny (`P` and `P/**`) | exact | exact | lossy-safe → grant kept; the deny glob becomes `deny` (`write-deny-glob-widened`) | lossy-safe → skipped (`path-deny-overrides-grant`); flags only (no `copilot_settings`): n/a: srt enforces it | lossy-safe → skipped (`path-deny-overrides-grant`) |
+| `filesystem.write.deny` | literal path | exact → `denyWrite` | exact → `Edit` deny | exact → `read` | exact → `readonlyPaths`; flags only (no `copilot_settings`): n/a: srt enforces it | exact → `readonlyPaths` |
+| `filesystem.write.deny` | relative path | exact → `denyWrite` | exact → `Edit` deny | exact → `read` | exact → `readonlyPaths`; flags only (no `copilot_settings`): n/a: srt enforces it | **lossy-unsafe** → dropped (`path-relative-dropped`) |
+| `filesystem.write.deny` | glob without `**` below a literal directory | exact | exact → rule | lossy-safe → becomes `deny` (`write-deny-glob-widened`) | approx → snapshot (`path-glob-snapshot`); flags only (no `copilot_settings`): n/a: srt enforces it | approx → snapshot (`path-glob-snapshot`) |
+| `filesystem.write.deny` | glob with `**` below a literal directory | exact | exact → rule | lossy-safe → becomes `deny` (`write-deny-glob-widened`) | **lossy-unsafe** → dropped (`path-glob-dropped`): Copilot ignores globs outside its denied list; flags only (no `copilot_settings`): n/a: srt enforces it | **lossy-unsafe** → dropped (`path-glob-dropped`) |
+| `filesystem.write.deny` | glob with no literal below `/` or `~` | exact | exact → rule | lossy-safe → becomes `deny` (`write-deny-glob-widened`) | **lossy-unsafe** → dropped (`path-glob-dropped`); flags only (no `copilot_settings`): n/a: srt enforces it | **lossy-unsafe** → dropped (`path-glob-dropped`) |
+| `network.mode` | `off` | exact → empty `allowedDomains` | exact → `strictAllowlist`, empty list | exact → proxy on, empty `domains` | exact → `allowOutbound: false`; flags only (no `copilot_settings`): n/a: srt enforces it | exact → `allowOutbound: false` |
+| `network.mode` | `allowlist` | exact | exact | exact → proxy on | exact → non-empty `allowedHosts`; flags only (no `copilot_settings`): n/a: srt enforces it | exact → non-empty `allowedHosts` |
+| `network.allow` | exact host or `*.x` | exact | exact | exact | exact; flags only (no `copilot_settings`): n/a: srt enforces it | exact |
+| `network.allow` | `**.x` | approx → `x` + `*.x` (`host-apex-split`) | approx → `x` + `*.x` (`host-apex-split`) | exact | approx → `x` + `*.x` (`host-apex-split`); flags only (no `copilot_settings`): n/a: srt enforces it | approx → `x` + `*.x` (`host-apex-split`) |
+| `network.allow` | host with `:port` | exact | exact | **lossy-unsafe** → port stripped (`host-port-widened`) | **lossy-unsafe** → port stripped (`host-port-widened`); flags only (no `copilot_settings`): n/a: srt enforces it | **lossy-unsafe** → port stripped (`host-port-widened`) |
+| `network.allow` | CIDR range | lossy-safe → dropped (`cidr-allow-dropped`) | lossy-safe → dropped (`cidr-allow-dropped`) | lossy-safe → dropped (`cidr-allow-dropped`) | exact; flags only (no `copilot_settings`): n/a: srt enforces it | exact |
+| `network.deny` | exact host | exact | exact | exact | lossy-safe → also blocks subdomains (`host-deny-subdomains`); flags only (no `copilot_settings`): n/a: srt enforces it | lossy-safe → also blocks subdomains (`host-deny-subdomains`) |
+| `network.deny` | host with `:port` | exact | exact | lossy-safe → all ports (`host-port-all-ports`) | lossy-safe → all ports, also subdomains (`host-port-all-ports`, `host-deny-subdomains`); flags only (no `copilot_settings`): n/a: srt enforces it | lossy-safe → all ports, also subdomains (`host-port-all-ports`, `host-deny-subdomains`) |
+| `network.deny` | CIDR range | **lossy-unsafe** → dropped (`cidr-deny-dropped`) | **lossy-unsafe** → dropped (`cidr-deny-dropped`) | **lossy-unsafe** → dropped (`cidr-deny-dropped`) | exact; flags only (no `copilot_settings`): n/a: srt enforces it | exact |
+| `network.localBinding` | `true` | exact → `allowLocalBinding` | approx → macOS only (`local-binding-macos-only`) | lossy-safe → skipped (`local-binding-skipped`) | **lossy-unsafe** → `allowLocalNetwork` (`local-binding-widened`): also permits connecting; flags only (no `copilot_settings`): n/a: srt enforces it | **lossy-unsafe** → `allowLocalNetwork` (`local-binding-widened`): also permits connecting |
+| `network.unixSockets` | absolute socket path | exact | approx → macOS paths; Linux all or none (`unix-socket-platform`) | exact → absolute files | lossy-safe → skipped (`unix-socket-skipped`); flags only (no `copilot_settings`): n/a: srt enforces it | lossy-safe → skipped (`unix-socket-skipped`) |
+| `network.unixSockets` | relative socket path | exact | approx (`unix-socket-platform`) | lossy-safe → skipped (`unix-socket-skipped`) | lossy-safe → skipped (`unix-socket-skipped`); flags only (no `copilot_settings`): n/a: srt enforces it | lossy-safe → skipped (`unix-socket-skipped`) |
+| `network.allUnixSockets` | `true` | exact | approx (`unix-socket-platform`) | exact → `dangerously_allow_all_unix_sockets` | lossy-safe → skipped (`unix-socket-skipped`); flags only (no `copilot_settings`): n/a: srt enforces it | lossy-safe → skipped (`unix-socket-skipped`) |
+| `commands.deny` | command prefix | unsupported (`command-rules-unsupported`): no command layer; the wrapped agent's target carries the rules | exact → `Bash()` deny | exact → `forbidden`; without `codex_rules`: **lossy-unsafe** (`command-rules-missing`) | exact → `--deny-tool`; without `copilot_output`: **lossy-unsafe** (`command-rules-missing`) | **lossy-unsafe** (`command-rules-missing`): no command rules |
+| `commands.ask` | command prefix | unsupported (`command-rules-unsupported`): no command layer | exact → `Bash()` ask | approx (`command-ask-default`): Codex prompts by default | lossy-safe → `--deny-tool` (`command-ask-as-deny`); without `copilot_output`: **lossy-unsafe** (`command-rules-missing`) | **lossy-unsafe** (`command-rules-missing`): no command rules |
+| `commands.allow` | command prefix | exact → nothing to emit | lossy-safe → not emitted (`command-allow-skipped`) | lossy-safe → not emitted (`command-allow-skipped`): would run unsandboxed | lossy-safe → not emitted (`command-allow-skipped`) | lossy-safe → not emitted (`command-allow-skipped`) |
+| `credentials.envVars` | `deny` | exact → `credentials.envVars` deny | exact → `sandbox.credentials.envVars` | exact → `shell_environment_policy.filters` `"exclude"` | exact → `--secret-env-vars`; without `copilot_output`: **lossy-unsafe** (`credential-visible`) | **lossy-unsafe** (`credential-visible`) |
+| `credentials.envVars` | `mask` | lossy-safe → → `deny` (`credential-mask-as-deny`); `mask` active: approx (`credential-injection-unproven`, `credential-direct-dial`): experimental | lossy-safe → → `deny` (`credential-mask-as-deny`); `mask` active: approx (`credential-tls-scope-dropped`); `mask` active without `tls-terminate`: approx (`credential-terminates-all`) | lossy-safe → → `deny` (`credential-mask-as-deny`) | lossy-safe → → `deny` (`credential-mask-as-deny`); `mask` active: approx (`credential-injection-unproven`): experimental | **lossy-unsafe** (`credential-visible`) |
+| `credentials.envVars` | `mask` with an allowed wildcard covering the inject host | lossy-safe → → `deny` (`credential-mask-as-deny`); `mask` active: approx (`credential-injection-unproven`, `credential-direct-dial`, `credential-overlapping-wildcard`) | lossy-safe → → `deny` (`credential-mask-as-deny`); `mask` active: approx (`credential-tls-scope-dropped`) | lossy-safe → → `deny` (`credential-mask-as-deny`) | lossy-safe → → `deny` (`credential-mask-as-deny`); `mask` active: approx (`credential-injection-unproven`) | **lossy-unsafe** (`credential-visible`) |
+<!-- end generated -->
 
 srt is a sandbox, not an agent: when it wraps an agent, command rules belong to that agent's
 own target (for example the Copilot flag file), so srt reports them `unsupported`, never refused.
@@ -1459,15 +1525,22 @@ Register it in `agent._build_registry()`. The target also needs:
 1. its `[targets]` key in `config.TARGET_FIELDS` and an `AppConfig` field;
 2. an entry in `AppConfig.agent_target` and `models.AGENT_TARGET_KEYS`;
 3. its name in `capabilities.TARGETS` (validates `[fidelity.accept]` and `[credential_features]`),
-   its column in the capability matrix, and a finding code in `fidelity.CODES` (documented
-   above) for every translation that is not `exact`;
-4. if it has native keys without a core concept, an `extensions` vendor: `policy.EXTENSION_VENDORS`,
+   its column in the credential capability matrix, and a finding code in `fidelity.CODES`
+   (documented above) for every translation that is not `exact`;
+4. a cell in every case of `controls.CASES` (`tests/lib/test_controls.py` fails on a missing
+   one, `tests/lib/test_matrix.py` on a cell the generator contradicts), then `make reference`
+   to regenerate the [Translation table](#translation-table);
+5. if it has native keys without a core concept, an `extensions` vendor: `policy.EXTENSION_VENDORS`,
    `extensions.OWNED` and `extensions.ALLOWLISTS`.
 
 **A new policy concept** is a schema key (`schema.py`), a typed field (`policy.py`), a
-composition rule if it is a set (`compile._SET_PATHS`, `_OPPOSING`) and a cell per target. A
-new credential kind, mode or feature, or a vendor gaining a capability, is additive in the same
-way.
+composition rule if it is a set (`compile._SET_PATHS`, `_OPPOSING`), a control in
+`controls.CONTROLS` and a case with a cell per target in `controls.CASES`. A new credential kind,
+mode or feature, or a vendor gaining a capability, is additive in the same way.
+
+**A new finding code** goes into `fidelity.CODES`, the [Findings](#findings) table, and the cell
+of every case whose generator reports it, or into `controls.UNCONTROLLED_CODES` with a reason if
+it belongs to no control. Run `make reference` after any change to `controls.py`.
 
 ## After an srt upgrade
 
@@ -1518,6 +1591,9 @@ Claude Code, Codex, Copilot CLI or the Copilot JetBrains plugin:
 3. `twsrt test` runs its probes under standalone srt only ([Sandbox probes](#sandbox-probes)).
    It does not exercise Claude Code's bundled sandbox, Codex or Copilot, so a release that
    changes their enforcement is noticed through step 2, not by a failing probe.
+4. A release that changes what a translation achieves is a changed cell in `controls.CASES`
+   plus the generator change that reports it: `tests/lib/test_matrix.py` stays red until both
+   agree. Then `make reference`.
 
 ## Scope and roadmap
 

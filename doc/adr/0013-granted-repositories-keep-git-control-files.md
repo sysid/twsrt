@@ -7,16 +7,14 @@
   `src/twsrt/lib/fidelity.py` `posture-nested-git-hooks`, emitted by `claude.py`, `srt.py`,
   `codex.py` and `copilot_sandbox.py`
 - **Related:** ADR 0001 (implied write denies), ADR 0008 (policy files write-denied);
-  `twsrt-catalog H23`, `twsrt-catalog copilot-cli B08`, `twsrt-catalog claude-code B08`,
-  `twsrt-catalog claude-code B12`, `twsrt-catalog claude-code S39`, `twsrt-catalog claude-code Q15`,
-  `twsrt-catalog codex B08`; `SECURITY_CONCEPT.md` §3.4, §7.4,
-  §7.7
+  control `posture.persistence-paths` ([REFERENCE: Controls](../REFERENCE.md#controls));
+  `SECURITY_CONCEPT.md` §3.4, §7.4, §7.7
 
 ## Context
 
 Claude Code and Copilot CLI make `.git/config` and `.git/hooks` read-only in the session's
 repository, the git root of the launch directory. A write grant on any other repository leaves
-both writable (`twsrt-catalog H23`, verified on Claude Code 2.1.337 and Copilot 1.0.121):
+both writable (verified on Claude Code 2.1.337 and Copilot 1.0.121, macOS):
 
 ```
 write.allow ~/work/other ──► sandboxed command writes ~/work/other/.git/hooks/pre-commit
@@ -28,21 +26,21 @@ grant.
 
 srt, which Claude Code runs on, goes further below the launch directory: it write-denies
 `**/.git/hooks/**` and `**/.git/config` below its cwd, on macOS by pattern at any depth, also for
-repositories created later (verified with srt 0.0.83, `twsrt-catalog claude-code S39`), on Linux
+repositories created later (verified with srt 0.0.83 on macOS), on Linux
 by a scan at launch that reaches repositories one directory down (source only,
 `linuxGetMandatoryDenyPaths`). Below a write grant outside the launch directory it denies
 nothing, and its denies are anchored at its cwd, not at the git root: launched in a subdirectory
 of a granted repository, srt leaves that repository's own `.git/config` and `.git/hooks` writable
-(S39). Claude Code 2.1.337 bundles the same code; whether it adds a git-root deny is not probed
-(`twsrt-catalog claude-code Q15`).
+(same srt 0.0.83 probe). Claude Code 2.1.337 bundles the same code; whether it adds a git-root
+deny is not probed.
 
 Codex makes all of `.git` read-only, but only directly under each writable root
-(`twsrt-catalog codex B08`; verified with codex 0.172.0 on macOS). A granted repository is its own
+(verified with codex 0.172.0 on macOS). A granted repository is its own
 writable root and keeps its `.git`; a repository below the launch directory or a grant does not,
 and neither does a repository inside another writable root: a workspace under `$TMPDIR`, itself a
 `:workspace` root, had its top-level `.git/hooks` written.
 
-The catalog verified the fix for Claude Code and Copilot: a `denyWrite` (Claude Code) or
+Probes verified the fix for Claude Code and Copilot: a `denyWrite` (Claude Code) or
 `readonlyPaths` (Copilot) entry for the granted repository's `.git/config` and `.git/hooks` beats
 the grant, and the rest of `.git` stays writable, so commits keep working.
 
@@ -53,8 +51,8 @@ the grant, and the rest of `.git` stays writable, so commits keep working.
    `P/.git/config` and `P/.git/hooks` to `write.deny`. The entries are in `policy.json` and reach
    every target through the existing write-deny translation.
 2. **Only entries that exist at generate time.** Claude Code's sandbox engine (srt) on Linux
-   leaves a 0-byte read-only placeholder for every missing write deny
-   (`twsrt-catalog claude-code B12`); emitting `P/.git/config` for a grant that is no repository
+   leaves a 0-byte read-only placeholder for every missing write deny (Claude Code sandboxing
+   docs, "0-byte read-only files"); emitting `P/.git/config` for a grant that is no repository
    would turn `/tmp` or `~/.gradle` into a broken git repository. `compile_policy` takes the
    check as `existing` (the disk by default) so tests can state what exists. Only absence counts
    as missing: an entry twsrt cannot check (EPERM inside an agent sandbox, macOS privacy
@@ -104,8 +102,7 @@ the grant, and the rest of `.git` stays writable, so commits keep working.
 - For srt launched in a subdirectory of a repository, this rule is the only protection of the
   repository's own `.git`: srt can write the root only through an explicit grant, which the rule
   covers, or through a parent grant, which the finding reports.
-- srt's behaviour on Linux and Claude Code's bundled copy rest on source, not on a probe
-  (`twsrt-catalog claude-code Q15`).
+- srt's behaviour on Linux and Claude Code's bundled copy rest on source, not on a probe.
 - Codex receives the entries as read rules. Usually redundant, since Codex protects a granted
   repository's `.git` itself; for a granted repository inside another writable root (`$TMPDIR`),
   where Codex lifts that protection, they are the only one left. Not probed.

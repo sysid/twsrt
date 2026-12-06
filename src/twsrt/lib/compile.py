@@ -57,7 +57,7 @@ _OPPOSING = (
 
 Loaded = list[tuple[SourceFragment, dict[str, Any]]]
 
-# ADR 0013 (twsrt-catalog H23): what Claude Code and Copilot write-protect in
+# ADR 0013 (posture.persistence-paths): what Claude Code and Copilot write-protect in
 # the session's repository only.
 _GIT_CONTROL = (".git/config", ".git/hooks")
 

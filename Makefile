@@ -20,6 +20,10 @@ test: test-unit  ## run tests
 test-unit:  ## run all tests except "integration" marked
 	RUN_ENV=local uv run python -m pytest -m "not (integration or experimentation)" --cov-config=pyproject.toml --cov-report=html --cov-report=term --cov=$(pkg_src) tests
 
+.PHONY: reference
+reference:  ## rewrite the generated Controls and Translation table sections of doc/REFERENCE.md
+	uv run python scripts/reference.py --write
+
 # Not part of `test`: it reads the srt installed on this machine.
 .PHONY: srt-schema-check
 srt-schema-check:  ## fail when the installed srt is not SRT_VERSION or its keys drift from doctor's table

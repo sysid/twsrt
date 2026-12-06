@@ -393,14 +393,14 @@ def test_no_masked_secret_reaches_any_target_silently(
 
 
 class TestNestedRepositoriesPosture:
-    """twsrt-catalog H23: only a granted repository's own .git/config and
+    """Only a granted repository's own .git/config and
     .git/hooks are write-denied (ADR 0013). Repositories below a grant, a
     repository without .git/hooks and core.hooksPath stay open in every
     target. Below the launch directory it depends on the agent: Copilot
     protects the session's repository only, Codex only the .git directly under
-    each writable root (twsrt-catalog codex B08, verified with codex 0.172.0),
-    and srt, also Claude Code's engine, every repository below it (verified
-    for srt 0.0.83 on macOS, twsrt-catalog claude-code S39)."""
+    each writable root (verified with codex 0.172.0), and srt, also Claude
+    Code's engine, every repository below it (verified for srt 0.0.83 on
+    macOS)."""
 
     GRANT = {"filesystem": {"write": {"allow": ["~/work"]}}}
     POSTURE = ("posture-nested-git-hooks", "unsupported", "posture")
@@ -466,7 +466,7 @@ class TestNestedRepositoriesPosture:
         self,
     ) -> None:
         # srt 0.0.83 denies **/.git/hooks/** and **/.git/config below its cwd
-        # (twsrt-catalog claude-code S39); Claude Code 2.1.337 bundles the same
+        # (verified on macOS); Claude Code 2.1.337 bundles the same
         # code. Copilot's warning would overstate it.
         pol = policy(self.GRANT)
         claude = ClaudeGenerator().findings(pol, AppConfig())

@@ -74,8 +74,8 @@ CODES: dict[str, str] = {
     "posture-keychain-readable": "sandboxed commands can read macOS keychain items",
 }
 
-# ADR 0013 (twsrt-catalog H23, copilot-cli B08): the part of the rule no entry
-# can carry, for Copilot, which protects the session's repository only.
+# ADR 0013: the part of the rule no entry can carry, for Copilot, which protects
+# the session's repository only (Copilot sandbox docs, verified on 1.0.121).
 COPILOT_NESTED_GIT_HOOKS_WARNING = (
     ".git/config and .git/hooks are write-denied only in the session's repository "
     "and in each absolute or ~ granted repository that has them at generate time; "
@@ -89,10 +89,10 @@ COPILOT_NESTED_GIT_HOOKS_WARNING = (
 
 # ADR 0013, for srt and Claude Code, which runs on it. srt 0.0.83 write-denies
 # .git/hooks and .git/config below its cwd, on macOS by pattern (any depth, also
-# later; verified, twsrt-catalog claude-code S39), on Linux by a scan at launch
+# later; verified with srt 0.0.83 on macOS), on Linux by a scan at launch
 # whose default depth 3 reaches repositories one directory down (source only:
 # macGetMandatoryDenyEntries, linuxGetMandatoryDenyPaths). Claude Code 2.1.337
-# bundles the same code, not probed (twsrt-catalog claude-code Q15).
+# bundles the same code, not probed.
 SRT_NESTED_GIT_HOOKS_WARNING = (
     ".git/config and .git/hooks are write-denied in the launch directory's "
     "repository and in repositories below it (on Linux only those present at "
@@ -106,8 +106,8 @@ SRT_NESTED_GIT_HOOKS_WARNING = (
     "that runs unsandboxed"
 )
 
-# ADR 0013, twsrt-catalog codex B08 (verified with codex 0.172.0): Codex
-# protects the whole .git, but only directly under each writable root.
+# ADR 0013 (verified with codex 0.172.0 on macOS): Codex protects the whole
+# .git, but only directly under each writable root.
 CODEX_NESTED_GIT_HOOKS_WARNING = (
     "Codex makes .git read-only only directly under each writable root; "
     "repositories below the launch directory or a write grant, the session's "

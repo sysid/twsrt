@@ -244,7 +244,7 @@ def _granting(*grants: str) -> dict:
 
 
 class TestGrantedRepositories:
-    """twsrt-catalog H23: Claude Code and Copilot protect .git/config and
+    """Claude Code and Copilot protect .git/config and
     .git/hooks only in the session's repository. A write grant on another
     repository leaves both writable, so a sandboxed command could plant a hook
     that runs unsandboxed at the user's next git command there (ADR 0013).
@@ -271,7 +271,7 @@ class TestGrantedRepositories:
 
     def test_only_entries_that_exist_are_denied(self) -> None:
         # Claude/srt on Linux leave a 0-byte placeholder for every missing
-        # write deny (twsrt-catalog claude-code B12): never name a missing path.
+        # write deny (Claude Code sandboxing docs): never name a missing path.
         # A repository created with an empty template has no .git/hooks.
         on_disk = {"/r/nohooks/.git/config"}
         compiled = compile_policy(
