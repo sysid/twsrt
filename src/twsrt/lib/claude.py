@@ -247,7 +247,7 @@ def _filesystem(
     for rule in fs.read_allow:
         if rule.anchor == "relative":
             # sandbox.filesystem anchors relative entries at the settings-file
-            # root, not the launch directory (H4).
+            # root, not the launch directory (ADR 0002).
             findings.append(
                 _finding(
                     "path-relative-dropped",

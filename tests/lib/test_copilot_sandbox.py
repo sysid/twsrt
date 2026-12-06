@@ -244,7 +244,7 @@ class TestGlobs:
 
 
 class TestCliNativePaths:
-    """Copilot CLI expands deny globs and anchors relative paths itself (S36, S37)."""
+    """Copilot CLI expands deny globs and anchors relative paths itself (verified with CLI 1.0.117 on macOS)."""
 
     def test_relative_deny_glob_is_passed_through(self) -> None:
         """FR-043: Copilot anchors `**/x` at the session cwd and expands it per launch."""
@@ -361,7 +361,7 @@ class TestCliNativePaths:
         self,
     ) -> None:
         """FR-003: Copilot lets a read-only entry beat an equal or covering
-        read/write grant (S38), so `.` or `.git` in readonlyPaths would make the
+        read/write grant (verified with CLI 1.0.117 on macOS), so `.` or `.git` in readonlyPaths would make the
         project read-only; the cwd grant already reads them."""
         rules = [
             allow_write("."),

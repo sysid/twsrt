@@ -164,8 +164,9 @@ these paths portably, so the compiler injects them: absolute (`~/…` below the 
 because srt anchors relative entries at its launch directory, and behind a symlink also as the
 real path (§7.4) ([ADR 0008](doc/adr/0008-policy-files-are-write-denied.md)).
 
-The other agent target files are not added. Only Copilot's native sandbox makes its own settings
-files read-only (`copilot_settings`, each `copilot_jetbrains_xml`).
+The other agent target files are not added. Claude Code's and Copilot CLI's sandboxes
+write-protect their own settings files themselves; Codex protects `.codex` only directly under a
+writable root, and whether the JetBrains plugin protects `github-copilot.xml` is not known (§7.1).
 
 **A write grant on a repository is not an execution grant.** Copilot makes `.git/config` and
 `.git/hooks` read-only only in the session's repository; srt, and Claude Code on it, also in the
@@ -308,6 +309,17 @@ A security document that omits known gaps is worse than none.
   `extensions.claude` likewise passes `sandbox.ignoreViolations` and `sandbox.enableWeaker*`.
 - **Accepted findings.** An entry in `[fidelity.accept]` is a deliberate hole; `generate` keeps
   reporting it.
+- **Codex and JetBrains configuration under a broad grant.** twsrt does not write-deny the
+  target files it writes. Codex protects `.codex` only directly under a writable root, so a grant
+  on a parent of the home directory leaves `~/.codex/config.toml` writable; whether the JetBrains
+  plugin protects `github-copilot.xml` is not known. No finding reports either. Do not grant
+  writes on a parent of an agent's configuration directory.
+- **Glob rules on Linux.** srt on Linux, and Claude Code on its bundled copy, skip every write
+  glob except a trailing `/**` and expand read-deny globs when each command starts (srt 0.0.83
+  source, not probed). A read-deny glob therefore loses its implied write deny (§7.5), a write-deny
+  glob does nothing, and a match created during a command stays readable. No finding reports it
+  ([REFERENCE: Translation table](doc/REFERENCE.md#translation-table), Linux cells). Use literal
+  paths for rules that must hold on Linux.
 - **Agent configuration loaded from added directories.** Copilot's `--add-dir` grants file access
   *and* loads that directory's `.github/skills` and `.github/agents` as trusted configuration.
   twsrt never emits `--add-dir`; adding one is a trust decision outside the policy.
@@ -330,7 +342,9 @@ Anthropic documents Claude Code's deny rules for built-in file tools as a *"best
 attempt"*, and community reports (GitHub #6631, #24846) show cases where they were not enforced.
 Copilot reports its software-checked tools as the `unsupported` finding
 `posture-software-checks`; Claude and Codex report MCP servers and hooks, which also run outside
-the OS sandbox, as `posture-unconfined-tools`.
+the OS sandbox, as `posture-unconfined-tools`. Codex's web search also runs outside the sandbox
+and its network proxy, under its own setting (`web_search`), which twsrt does not write; no
+finding reports it.
 
 | Access path | Enforcement confidence |
 |---|---|
@@ -438,8 +452,8 @@ denies without a witness location are `SKIP`).
 - First analysed on 0.0.78 with generated profiles (2026-10-02); runtime-confirmed by Tom on
   2026-10-03 with `srt -s`: inside `allowWrite`, a read-denied file was overwritten without a
   `denyWrite`.
-- Linux (bubblewrap) is not analysed; srt drops write globs there, so glob entries get no write
-  protection on Linux.
+- Linux (bubblewrap) is not probed. From the srt 0.0.83 source, srt skips every write glob there
+  except a trailing `/**`, so the implied write deny of a read-deny glob is lost on Linux (§7.1).
 
 ### 7.6 Credentials
 

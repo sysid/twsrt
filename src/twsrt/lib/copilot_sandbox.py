@@ -231,7 +231,7 @@ def _place(
                 "expanded to them as a snapshot; regenerate when they change",
             )
         else:
-            # A leading wildcard is anchored wherever the session starts (S36).
+            # A leading wildcard is anchored wherever the session starts (Copilot CLI 1.0.117, macOS).
             home_walk = (
                 "; a session started in ~ or / walks the whole tree and refuses "
                 "every command"

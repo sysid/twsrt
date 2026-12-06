@@ -179,6 +179,26 @@ def _cells(**by_target: Value | tuple[Value, ...]) -> tuple[Cell, ...]:
 E = Value("exact")
 # In flags-only mode srt enforces paths and hosts; Copilot gets none.
 FLAGS_ONLY = Value("n/a", note="srt enforces it", setup="copilot-flags-only")
+# srt on Linux, and Claude Code on its bundled copy, skip every write glob but a
+# trailing /** and expand read-deny globs when each command starts (srt 0.0.83
+# source, not probed). twsrt reports neither, so these are gaps on Linux.
+LINUX_READ_GLOB = Value(
+    "gap",
+    note="the sandbox on Linux expands it when each command starts and skips its "
+    "implied write deny; twsrt reports neither",
+    setup="linux",
+)
+LINUX_ROOTLESS_GLOB = Value(
+    "gap",
+    note="the sandbox on Linux skips `/**/x`, walks all of `~` for `~/**/x` when each "
+    "command starts, and skips the implied write deny; twsrt reports none of it",
+    setup="linux",
+)
+LINUX_WRITE_GLOB = Value(
+    "gap",
+    note="the sandbox on Linux skips a write glob; twsrt reports nothing",
+    setup="linux",
+)
 
 
 def _path(kind: str, rule: str, paths: list[str]) -> dict[str, Any]:
@@ -312,12 +332,15 @@ CASES: tuple[Case, ...] = (
                 "exact", native="srt settings are a policy file", note="ADR 0008"
             ),
             claude=Value(
-                "gap",
-                note="Claude settings are not write-denied and no finding says so",
+                "exact",
+                native="Claude Code's sandbox write-protects its settings files and "
+                "most of `~/.claude` regardless of `allowWrite`",
             ),
             codex=Value(
                 "gap",
-                note="Codex config.toml is not write-denied and no finding says so",
+                note="Codex protects `.codex` only directly under a writable root; a "
+                "grant on a parent of `~` leaves config.toml writable; twsrt does not "
+                "write-deny it and no finding says so",
             ),
             copilot=(
                 Value("exact", native="Copilot's sandbox protects its own settings"),
@@ -414,7 +437,10 @@ CASES: tuple[Case, ...] = (
                 ),
             ),
             copilot=(
-                Value("exact", native="`sandbox.keychainAccess: false`"),
+                Value(
+                    "exact",
+                    native="`sandbox.userPolicy.seatbelt.keychainAccess: false`",
+                ),
                 Value(
                     "n/a",
                     note="srt's keychain posture applies",
@@ -550,8 +576,8 @@ CASES: tuple[Case, ...] = (
         _path("read", "deny", ["/nonexistent-twsrt/*.key"]),
         (),
         _cells(
-            srt=E,
-            claude=Value("exact", native="rule"),
+            srt=(Value("exact", setup="macos"), LINUX_READ_GLOB),
+            claude=(Value("exact", native="rule", setup="macos"), LINUX_READ_GLOB),
             codex=Value("approx", ("path-glob-snapshot",), native="snapshot"),
             copilot=(
                 Value(
@@ -571,8 +597,8 @@ CASES: tuple[Case, ...] = (
         _path("read", "deny", ["/nonexistent-twsrt/**/*.key"]),
         (),
         _cells(
-            srt=E,
-            claude=Value("exact", native="rule"),
+            srt=(Value("exact", setup="macos"), LINUX_READ_GLOB),
+            claude=(Value("exact", native="rule", setup="macos"), LINUX_READ_GLOB),
             codex=Value("approx", ("path-glob-snapshot",), native="snapshot"),
             copilot=(
                 Value(
@@ -595,22 +621,8 @@ CASES: tuple[Case, ...] = (
         _path("read", "deny", ["~/**/token.txt"]),
         (),
         _cells(
-            srt=(
-                Value("exact", setup="macos"),
-                Value(
-                    "gap",
-                    note="srt on Linux skips such a glob silently; twsrt reports nothing",
-                    setup="linux",
-                ),
-            ),
-            claude=(
-                Value("exact", native="rule", setup="macos"),
-                Value(
-                    "gap",
-                    note="the sandbox on Linux skips such a glob silently; twsrt reports nothing",
-                    setup="linux",
-                ),
-            ),
+            srt=(Value("exact", setup="macos"), LINUX_ROOTLESS_GLOB),
+            claude=(Value("exact", native="rule", setup="macos"), LINUX_ROOTLESS_GLOB),
             codex=Value(
                 "approx",
                 ("path-glob-snapshot",),
@@ -639,8 +651,8 @@ CASES: tuple[Case, ...] = (
         _path("read", "deny", ["**/secret.txt"]),
         (),
         _cells(
-            srt=E,
-            claude=Value("exact", native="rule"),
+            srt=(Value("exact", setup="macos"), LINUX_READ_GLOB),
+            claude=(Value("exact", native="rule", setup="macos"), LINUX_READ_GLOB),
             codex=Value("approx", ("path-glob-snapshot",)),
             copilot=(
                 Value(
@@ -725,6 +737,29 @@ CASES: tuple[Case, ...] = (
             ),
         ),
     ),
+    Case(
+        "read-allow-glob",
+        "filesystem.read.allow",
+        "glob other than a bounded prefix",
+        {
+            "filesystem": {
+                "read": {"default": "deny", "allow": ["/nonexistent-twsrt/**/pub"]}
+            }
+        },
+        (),
+        _cells(
+            srt=Value("exact", native="`allowRead`"),
+            claude=Value("exact", native="`allowRead`"),
+            codex=Value("exact", native="`read`"),
+            copilot=(
+                Value("lossy-safe", ("path-glob-dropped",), native="dropped"),
+                FLAGS_ONLY,
+            ),
+            copilot_jetbrains=Value(
+                "lossy-safe", ("path-glob-dropped",), native="dropped"
+            ),
+        ),
+    ),
     # --- filesystem.write.allow ---
     Case(
         "write-allow-absolute",
@@ -771,14 +806,34 @@ CASES: tuple[Case, ...] = (
         ),
     ),
     Case(
+        "write-allow-root",
+        "filesystem.write.allow",
+        "`/`",
+        _path("write", "allow", ["/"]),
+        (),
+        _cells(
+            srt=Value("exact", native="`allowWrite`"),
+            claude=Value("exact", native="`Edit` allow"),
+            codex=Value("lossy-safe", ("path-allow-skipped",), native="skipped"),
+            copilot=(Value("exact", native="`readwritePaths`"), FLAGS_ONLY),
+            copilot_jetbrains=Value("exact", native="`readwritePaths`"),
+        ),
+    ),
+    Case(
         "write-allow-glob",
         "filesystem.write.allow",
         "glob",
         _path("write", "allow", ["/nonexistent-twsrt/**/out"]),
         (),
         _cells(
-            srt=Value("exact", native="`allowWrite`"),
-            claude=Value("exact", native="`Edit` allow"),
+            srt=(
+                Value("exact", native="`allowWrite`", setup="macos"),
+                LINUX_WRITE_GLOB,
+            ),
+            claude=(
+                Value("exact", native="`Edit` allow", setup="macos"),
+                LINUX_WRITE_GLOB,
+            ),
             codex=Value("lossy-safe", ("path-allow-skipped",), native="skipped"),
             copilot=(
                 Value("lossy-safe", ("path-glob-dropped",), native="dropped"),
@@ -809,6 +864,36 @@ CASES: tuple[Case, ...] = (
                 "lossy-safe",
                 ("write-deny-glob-widened",),
                 native="grant kept; the deny glob becomes `deny`",
+            ),
+            copilot=(
+                Value("lossy-safe", ("path-deny-overrides-grant",), native="skipped"),
+                FLAGS_ONLY,
+            ),
+            copilot_jetbrains=Value(
+                "lossy-safe", ("path-deny-overrides-grant",), native="skipped"
+            ),
+        ),
+    ),
+    Case(
+        "write-allow-under-literal-deny",
+        "filesystem.write.allow",
+        "covered by a literal write deny (`P/**` and `P`)",
+        {
+            "filesystem": {
+                "write": {
+                    "allow": ["/nonexistent-twsrt/work/**"],
+                    "deny": ["/nonexistent-twsrt/work"],
+                }
+            }
+        },
+        (),
+        _cells(
+            srt=E,
+            claude=E,
+            codex=Value(
+                "lossy-safe",
+                ("path-deny-overrides-grant",),
+                native="workspace root skipped; the deny wins",
             ),
             copilot=(
                 Value("lossy-safe", ("path-deny-overrides-grant",), native="skipped"),
@@ -857,8 +942,8 @@ CASES: tuple[Case, ...] = (
         _path("write", "deny", ["/nonexistent-twsrt/*.lock"]),
         (),
         _cells(
-            srt=E,
-            claude=Value("exact", native="rule"),
+            srt=(Value("exact", setup="macos"), LINUX_WRITE_GLOB),
+            claude=(Value("exact", native="rule", setup="macos"), LINUX_WRITE_GLOB),
             codex=Value(
                 "lossy-safe", ("write-deny-glob-widened",), native="becomes `deny`"
             ),
@@ -878,8 +963,8 @@ CASES: tuple[Case, ...] = (
         _path("write", "deny", ["/nonexistent-twsrt/**/*.lock"]),
         (),
         _cells(
-            srt=E,
-            claude=Value("exact", native="rule"),
+            srt=(Value("exact", setup="macos"), LINUX_WRITE_GLOB),
+            claude=(Value("exact", native="rule", setup="macos"), LINUX_WRITE_GLOB),
             codex=Value(
                 "lossy-safe", ("write-deny-glob-widened",), native="becomes `deny`"
             ),
@@ -904,13 +989,39 @@ CASES: tuple[Case, ...] = (
         _path("write", "deny", ["~/**/x.lock"]),
         (),
         _cells(
-            srt=E,
-            claude=Value("exact", native="rule"),
+            srt=(Value("exact", setup="macos"), LINUX_WRITE_GLOB),
+            claude=(Value("exact", native="rule", setup="macos"), LINUX_WRITE_GLOB),
             codex=Value(
                 "lossy-safe", ("write-deny-glob-widened",), native="becomes `deny`"
             ),
             copilot=(
                 Value("lossy-unsafe", ("path-glob-dropped",), native="dropped"),
+                FLAGS_ONLY,
+            ),
+            copilot_jetbrains=Value(
+                "lossy-unsafe", ("path-glob-dropped",), native="dropped"
+            ),
+        ),
+    ),
+    Case(
+        "write-deny-glob-relative",
+        "filesystem.write.deny",
+        "relative glob",
+        _path("write", "deny", ["**/x.lock"]),
+        (),
+        _cells(
+            srt=(Value("exact", setup="macos"), LINUX_WRITE_GLOB),
+            claude=(Value("exact", native="rule", setup="macos"), LINUX_WRITE_GLOB),
+            codex=Value(
+                "lossy-safe", ("write-deny-glob-widened",), native="becomes `deny`"
+            ),
+            copilot=(
+                Value(
+                    "lossy-unsafe",
+                    ("path-glob-dropped",),
+                    native="dropped",
+                    note="Copilot ignores globs outside its denied list",
+                ),
                 FLAGS_ONLY,
             ),
             copilot_jetbrains=Value(
@@ -1139,6 +1250,31 @@ CASES: tuple[Case, ...] = (
         ),
     ),
     Case(
+        "network-unix-socket-dir",
+        "network.unixSockets",
+        "socket directory",
+        # /tmp exists on macOS and Linux: Codex checks the disk.
+        {"network": {"unixSockets": ["/tmp"]}},
+        (),
+        _cells(
+            srt=E,
+            claude=Value("approx", ("unix-socket-platform",)),
+            codex=Value(
+                "lossy-safe",
+                ("unix-socket-skipped",),
+                native="skipped",
+                note="Codex takes exact socket files only",
+            ),
+            copilot=(
+                Value("lossy-safe", ("unix-socket-skipped",), native="skipped"),
+                FLAGS_ONLY,
+            ),
+            copilot_jetbrains=Value(
+                "lossy-safe", ("unix-socket-skipped",), native="skipped"
+            ),
+        ),
+    ),
+    Case(
         "network-all-unix-sockets",
         "network.allUnixSockets",
         "`true`",
@@ -1275,22 +1411,23 @@ CASES: tuple[Case, ...] = (
         (),
         _cells(
             srt=(
-                Value("lossy-safe", ("credential-mask-as-deny",), native="→ `deny`"),
+                Value("lossy-safe", ("credential-mask-as-deny",), native="`deny`"),
                 Value(
                     "approx",
                     ("credential-injection-unproven", "credential-direct-dial"),
-                    note="experimental",
+                    note="experimental; `mask` requires `tls-terminate`, config refuses "
+                    "it otherwise",
                     setup="mask",
                 ),
             ),
             claude=(
-                Value("lossy-safe", ("credential-mask-as-deny",), native="→ `deny`"),
+                Value("lossy-safe", ("credential-mask-as-deny",), native="`deny`"),
                 Value("approx", ("credential-tls-scope-dropped",), setup="mask"),
                 Value("approx", ("credential-terminates-all",), setup="mask-no-tls"),
             ),
-            codex=Value("lossy-safe", ("credential-mask-as-deny",), native="→ `deny`"),
+            codex=Value("lossy-safe", ("credential-mask-as-deny",), native="`deny`"),
             copilot=(
-                Value("lossy-safe", ("credential-mask-as-deny",), native="→ `deny`"),
+                Value("lossy-safe", ("credential-mask-as-deny",), native="`deny`"),
                 Value(
                     "approx",
                     ("credential-injection-unproven",),
@@ -1316,7 +1453,7 @@ CASES: tuple[Case, ...] = (
         (),
         _cells(
             srt=(
-                Value("lossy-safe", ("credential-mask-as-deny",), native="→ `deny`"),
+                Value("lossy-safe", ("credential-mask-as-deny",), native="`deny`"),
                 Value(
                     "approx",
                     (
@@ -1328,16 +1465,16 @@ CASES: tuple[Case, ...] = (
                 ),
             ),
             claude=(
-                Value("lossy-safe", ("credential-mask-as-deny",), native="→ `deny`"),
+                Value("lossy-safe", ("credential-mask-as-deny",), native="`deny`"),
                 Value(
                     "approx",
                     ("credential-tls-scope-dropped",),
                     setup="mask",
                 ),
             ),
-            codex=Value("lossy-safe", ("credential-mask-as-deny",), native="→ `deny`"),
+            codex=Value("lossy-safe", ("credential-mask-as-deny",), native="`deny`"),
             copilot=(
-                Value("lossy-safe", ("credential-mask-as-deny",), native="→ `deny`"),
+                Value("lossy-safe", ("credential-mask-as-deny",), native="`deny`"),
                 Value("approx", ("credential-injection-unproven",), setup="mask"),
             ),
             copilot_jetbrains=Value("lossy-unsafe", ("credential-visible",)),

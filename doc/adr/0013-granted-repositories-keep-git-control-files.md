@@ -98,7 +98,8 @@ the grant, and the rest of `.git` stays writable, so commits keep working.
   the difference.
 - `twsrt test` probes the new entries like every write deny: an append-open that writes nothing
   on `.git/config`, a temporary file removed after the run in `.git/hooks`.
-- JetBrains is unverified for H23; it gets the same entries and the same finding.
+- Whether JetBrains leaves a granted repository's `.git/config` and `.git/hooks` writable is
+  not probed; it gets the same entries and the same finding.
 - For srt launched in a subdirectory of a repository, this rule is the only protection of the
   repository's own `.git`: srt can write the root only through an explicit grant, which the rule
   covers, or through a parent grant, which the finding reports.

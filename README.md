@@ -352,6 +352,7 @@ sandboxes. [Sandbox probes](doc/REFERENCE.md#sandbox-probes).
 |---|---|---|
 | Built-in tools (Read, Edit, WebFetch) run inside the agent | Only the agent's permission engine guards them | Put the highest-value secrets in `filesystem.read.deny` so commands are kernel-blocked |
 | macOS: srt keeps a symlinked deny path unresolved | `read.deny: ["~/.aws"]` blocks nothing when `~/.aws` is a symlink | Deny the real path too; `doctor` warns, `twsrt test` reports a `(realpath)` `FAIL` |
+| Linux: srt, and Claude Code on it, skip write globs except a trailing `/**` | A read-deny glob loses its implied write deny, a write-deny glob does nothing; no finding says so | Use literal paths for rules that must hold on Linux ([SECURITY_CONCEPT §7.1](SECURITY_CONCEPT.md#71-what-twsrt-does-not-protect-against)) |
 | srt anchors relative paths and `**/x` at its launch directory | `"**/.env"` protects nothing outside the launch directory | Use `~/` or absolute prefixes for rules that must hold everywhere |
 | Codex `sandbox_mode` in another config layer | The twsrt profile is silently ignored | `codex doctor` after changing Codex config |
 | Codex `--disable network_proxy` or `features.network_proxy = false` in another config layer | Domain rules ignored, unrestricted egress | Never disable the proxy; twsrt checks only the `config.toml` it writes |
@@ -409,7 +410,7 @@ Rollback: `uv tool install 'twsrt==4.0.*'` and keep using the old config directo
 
 | Document | Read it for |
 |---|---|
-| [doc/REFERENCE.md](doc/REFERENCE.md) | Every config key and command, translation tables, merge behaviour, compiler rules, doctor checks, probes |
+| [doc/REFERENCE.md](doc/REFERENCE.md) | Every config key and command, the controls and how each target translates them, merge behaviour, compiler rules, doctor checks, probes |
 | [SECURITY_CONCEPT.md](SECURITY_CONCEPT.md) | Threat model, principles, risk analysis, known enforcement gaps |
 | [doc/adr/](doc/adr/) | Architecture decision records |
 | [pi-extensions/sandbox](https://github.com/sysid/pi-extensions/tree/main/packages/sandbox) | pi-mono under srt |
@@ -422,6 +423,7 @@ make static-analysis    # ruff check, ruff format, ty
 make install            # uv tool install -e . plus shell completion
 make install-srt        # srt at the pinned SRT_VERSION
 make srt-schema-check   # installed srt = SRT_VERSION, the srt extension key table matches it
+make reference          # regenerate the Controls and Translation table sections of doc/REFERENCE.md
 node scripts/diagrams.mjs   # re-render the README diagrams in doc/diagrams/
 ```
 
