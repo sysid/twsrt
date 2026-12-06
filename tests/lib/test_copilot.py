@@ -381,6 +381,17 @@ class TestCopilotSettings:
         assert any("in-process" in w for w in warnings)
 
 
+class TestCopilotKeychain:
+    def test_keychain_is_not_reported_because_copilot_turns_it_off(
+        self, gen: CopilotGenerator, config: AppConfig
+    ) -> None:
+        """Copilot's native sandbox gets keychainAccess: false, so the keychain
+        posture is provided and needs no finding."""
+        codes = {f.code for f in gen.findings(policy(), config)}
+
+        assert "posture-keychain-readable" not in codes
+
+
 class TestCopilotFlagsWithSettings:
     """FR-023, FR-026: URL rules move to settings.json when it is managed."""
 

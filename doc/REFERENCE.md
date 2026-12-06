@@ -311,6 +311,7 @@ target. `doctor` reports an entry that matches no finding in any profile (`stale
 | `posture-fail-open` | fail-closed is not expressible in user scope |
 | `posture-silent-deactivation` | another config layer can silently deactivate the profile |
 | `posture-nested-git-hooks` | git control files outside a granted repository's own `.git` stay writable ([ADR 0013](adr/0013-granted-repositories-keep-git-control-files.md)) |
+| `posture-keychain-readable` | sandboxed commands can read macOS keychain items: srt and Claude always, Codex whenever network is enabled, which twsrt does for every policy; reported only when twsrt runs on macOS ([residual risks](../SECURITY_CONCEPT.md)) |
 
 ## Credential features
 

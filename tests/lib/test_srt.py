@@ -5,6 +5,7 @@ FR-086/FR-110/FR-111 (credential list form), FR-103/FR-104 (inactive
 features), FR-106 (experimental mask), FR-112–FR-114 (TLS termination).
 """
 
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,18 @@ def compiled(fragment: dict[str, Any]) -> Policy:
     return compile_policy("default", fragments, existing=lambda _: False).policy
 
 
+# Every srt translation on macOS carries it: the macOS profile always allows
+# the keychain service, whatever the policy says.
+KEYCHAIN = ("posture-keychain-readable", Fidelity.UNSUPPORTED, "posture")
+
+
+@pytest.fixture(autouse=True)
+def macos_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The expectations in this module describe a macOS host, where KEYCHAIN is
+    part of every translation; CI runs on Linux. TestPosture covers Linux."""
+    monkeypatch.setattr(sys, "platform", "darwin")
+
+
 def codes(translation) -> set[tuple[str, Fidelity, str]]:
     return {(f.code, f.fidelity, f.rule) for f in translation.findings}
 
@@ -58,9 +71,10 @@ class TestFilesystem:
             "denyWrite": ["**/.env", "~/secrets", "~/vault/*.key"],
         }
         # every rule maps exactly; only the git-hooks posture of the write
-        # grants is reported (ADR 0013)
+        # grants (ADR 0013) and the fixed keychain posture are reported
         assert codes(translate(policy, DENY)) == {
-            ("posture-nested-git-hooks", Fidelity.UNSUPPORTED, "posture")
+            KEYCHAIN,
+            ("posture-nested-git-hooks", Fidelity.UNSUPPORTED, "posture"),
         }
 
     def test_required_lists_are_present_when_empty(self) -> None:
@@ -83,7 +97,8 @@ class TestFilesystem:
         assert translation.document["filesystem"]["denyRead"] == ["~"]
         assert translation.document["filesystem"]["allowRead"] == [".", "~/dev"]
         assert codes(translation) == {
-            ("read-default-roots", Fidelity.APPROX, "filesystem.read.default")
+            KEYCHAIN,
+            ("read-default-roots", Fidelity.APPROX, "filesystem.read.default"),
         }
 
     def test_extension_allow_read_adds_to_core_grants(self) -> None:
@@ -129,7 +144,7 @@ class TestNetwork:
             "bad.example:22",
             "evil.example",
         ]
-        assert translation.findings == ()
+        assert codes(translation) == {KEYCHAIN}
 
     def test_apex_and_subdomains_splits_in_two(self) -> None:
         policy = compiled({"network": {"allow": ["**.x.com"], "deny": ["**.y.com"]}})
@@ -137,6 +152,7 @@ class TestNetwork:
         assert translation.document["network"]["allowedDomains"] == ["*.x.com", "x.com"]
         assert translation.document["network"]["deniedDomains"] == ["*.y.com", "y.com"]
         assert codes(translation) == {
+            KEYCHAIN,
             ("host-apex-split", Fidelity.APPROX, "**.x.com"),
             ("host-apex-split", Fidelity.APPROX, "**.y.com"),
         }
@@ -149,6 +165,7 @@ class TestNetwork:
         assert translation.document["network"]["allowedDomains"] == ["x.com"]
         assert translation.document["network"]["deniedDomains"] == []
         assert codes(translation) == {
+            KEYCHAIN,
             ("cidr-allow-dropped", Fidelity.LOSSY_SAFE, "10.0.0.0/8"),
             ("cidr-deny-dropped", Fidelity.LOSSY_UNSAFE, "192.168.0.0/16"),
         }
@@ -175,18 +192,52 @@ class TestNetwork:
         assert "allowAllUnixSockets" not in network
 
 
+class TestPosture:
+    @pytest.mark.parametrize(
+        "fragment",
+        [{}, {"network": {"allow": ["github.com"]}}],
+        ids=["network-off", "network-allowlist"],
+    )
+    def test_readable_keychain_is_reported_for_every_policy(
+        self, fragment: dict[str, Any]
+    ) -> None:
+        """srt's macOS profile always allows the keychain service lookup, and
+        no srt setting removes it."""
+        [finding] = [
+            f
+            for f in translate(compiled(fragment), DENY).findings
+            if f.code == "posture-keychain-readable"
+        ]
+
+        assert (finding.fidelity, finding.rule) == (Fidelity.UNSUPPORTED, "posture")
+        assert "macOS" in finding.message
+        assert "keychain" in finding.message
+
+    def test_keychain_is_not_reported_off_macos(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The finding describes the macOS profile's keychain-service lookup;
+        srt on Linux sandboxes with bubblewrap and has no such rule."""
+        monkeypatch.setattr(sys, "platform", "linux")
+
+        translation = translate(compiled({}), DENY)
+
+        assert "posture-keychain-readable" not in {f.code for f in translation.findings}
+
+
 class TestCommands:
     def test_deny_and_ask_are_outside_srt_scope_and_never_refuse(self) -> None:
         policy = compiled({"commands": {"deny": ["sudo"], "ask": ["git push"]}})
         translation = translate(policy, DENY)
         assert codes(translation) == {
+            KEYCHAIN,
             ("command-rules-unsupported", Fidelity.UNSUPPORTED, "commands.deny"),
             ("command-rules-unsupported", Fidelity.UNSUPPORTED, "commands.ask"),
         }
 
     def test_allow_needs_no_layer(self) -> None:
         translation = translate(compiled({"commands": {"allow": ["ls"]}}), DENY)
-        assert translation.findings == ()
+        assert codes(translation) == {KEYCHAIN}
 
 
 class TestExtensions:
@@ -234,7 +285,7 @@ class TestCredentials:
         assert translation.document["credentials"] == {
             "envVars": [{"name": "A", "mode": "deny"}, {"name": "B", "mode": "deny"}]
         }
-        assert translation.findings == ()
+        assert codes(translation) == {KEYCHAIN}
 
     def test_no_credentials_no_key(self) -> None:
         assert "credentials" not in translate(compiled({}), DENY).document
@@ -244,6 +295,7 @@ class TestCredentials:
         translation = translate(policy, frozenset())
         assert "credentials" not in translation.document
         assert codes(translation) == {
+            KEYCHAIN,
             ("credential-visible", Fidelity.LOSSY_UNSAFE, "A"),
         }
 
@@ -254,6 +306,7 @@ class TestCredentials:
             {"name": "OPENAI_API_KEY", "mode": "deny"},
         ]
         assert codes(translation) == {
+            KEYCHAIN,
             ("credential-mask-as-deny", Fidelity.LOSSY_SAFE, "JIRA_TOKEN"),
         }
         assert "tlsTerminate" not in translation.document["network"]
@@ -262,6 +315,7 @@ class TestCredentials:
         translation = translate(compiled(MASKED), frozenset())
         assert "credentials" not in translation.document
         assert codes(translation) == {
+            KEYCHAIN,
             ("credential-visible", Fidelity.LOSSY_UNSAFE, "JIRA_TOKEN"),
             ("credential-visible", Fidelity.LOSSY_UNSAFE, "OPENAI_API_KEY"),
         }
@@ -273,6 +327,7 @@ class TestCredentials:
         }
         found = {f.code: f for f in translation.findings}
         assert set(found) == {
+            "posture-keychain-readable",
             "credential-injection-unproven",
             "credential-overlapping-wildcard",
             "credential-direct-dial",
@@ -321,7 +376,7 @@ class TestCredentials:
         policy = compiled({"credentials": {"envVars": {"A": {"mode": "deny"}}}})
         translation = translate(policy, TERMINATE)
         assert "tlsTerminate" not in translation.document["network"]
-        assert translation.findings == ()
+        assert codes(translation) == {KEYCHAIN}
 
 
 @pytest.mark.parametrize("features", [DENY, TERMINATE, frozenset()])

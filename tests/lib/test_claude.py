@@ -1,6 +1,7 @@
 """Tests for Claude Code generation — rule mapping and selective merge."""
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -1550,6 +1551,43 @@ class TestTranslationTable:
         assert ("posture-unconfined-tools", "unsupported", "posture") in _codes(
             gen.findings(policy(), config)
         )
+
+    @pytest.mark.parametrize(
+        "fragment",
+        [{}, {"network": {"allow": ["github.com"]}}],
+        ids=["network-off", "network-allowlist"],
+    )
+    def test_readable_keychain_is_reported_for_every_policy(
+        self,
+        gen: ClaudeGenerator,
+        config: AppConfig,
+        fragment: dict,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Claude Code's sandbox always lets commands reach the keychain service
+        on macOS, and no setting turns it off."""
+        monkeypatch.setattr(sys, "platform", "darwin")
+
+        [finding] = [
+            f
+            for f in gen.findings(policy(fragment), config)
+            if f.code == "posture-keychain-readable"
+        ]
+
+        assert (finding.fidelity.value, finding.rule) == ("unsupported", "posture")
+        assert "macOS" in finding.message
+        assert "keychain" in finding.message
+
+    def test_keychain_is_not_reported_off_macos(
+        self, gen: ClaudeGenerator, config: AppConfig, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The finding describes the macOS profile's keychain-service lookup;
+        Claude Code on Linux sandboxes with bubblewrap and has no such rule."""
+        monkeypatch.setattr(sys, "platform", "linux")
+
+        codes = {f.code for f in gen.findings(policy(), config)}
+
+        assert "posture-keychain-readable" not in codes
 
 
 class TestOwnedReadKeys:

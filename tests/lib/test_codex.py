@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import tomllib
 from pathlib import Path
 
@@ -684,6 +685,40 @@ class TestCodexTranslationTable:
         codes = {(code, fidelity) for code, fidelity, _ in _codes(policy())}
         assert ("posture-unconfined-tools", "unsupported") in codes
         assert ("posture-silent-deactivation", "unsupported") in codes
+
+    @pytest.mark.parametrize(
+        "fragment",
+        [{}, {"network": {"allow": ["github.com"]}}],
+        ids=["network-off", "network-allowlist"],
+    )
+    def test_readable_keychain_is_reported_for_every_policy(
+        self, fragment: dict, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Codex lets commands reach the keychain service on macOS whenever the
+        profile enables network, and twsrt enables it for every policy (the
+        domains table does the filtering), network off included."""
+        monkeypatch.setattr(sys, "platform", "darwin")
+
+        [finding] = [
+            f
+            for f in CodexGenerator().findings(policy(fragment), AppConfig())
+            if f.code == "posture-keychain-readable"
+        ]
+
+        assert (finding.fidelity.value, finding.rule) == ("unsupported", "posture")
+        assert "macOS" in finding.message
+        assert "keychain" in finding.message
+
+    def test_keychain_is_not_reported_off_macos(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The finding describes the macOS Seatbelt policy's keychain-service
+        lookup; Codex on Linux uses a different sandbox with no such rule."""
+        monkeypatch.setattr(sys, "platform", "linux")
+
+        codes = {f.code for f in CodexGenerator().findings(policy(), AppConfig())}
+
+        assert "posture-keychain-readable" not in codes
 
 
 CREDENTIALS = {

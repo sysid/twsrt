@@ -8,6 +8,7 @@ agent it wraps, so they are reported `unsupported` here, never refused
 from __future__ import annotations
 
 import json
+import sys
 from collections.abc import Iterable
 from copy import deepcopy
 from dataclasses import dataclass
@@ -16,7 +17,12 @@ from typing import Any
 
 from twsrt.lib.capabilities import is_experimental, resolve_features
 from twsrt.lib.extensions import SRT_TERMINATION_KEYS, entries
-from twsrt.lib.fidelity import SRT_NESTED_GIT_HOOKS_WARNING, Finding, Fidelity
+from twsrt.lib.fidelity import (
+    SRT_KEYCHAIN_READABLE_WARNING,
+    SRT_NESTED_GIT_HOOKS_WARNING,
+    Finding,
+    Fidelity,
+)
 from twsrt.lib.jsonc import read_json_object
 from twsrt.lib.models import AppConfig, DiffResult
 from twsrt.lib.policy import HostRule, Policy, without_port
@@ -39,6 +45,17 @@ class Translation:
 def translate(policy: Policy, features: frozenset[str]) -> Translation:
     """The srt settings document for *policy* with the active credential *features*."""
     findings: list[Finding] = []
+    # macOS only: the Seatbelt profile's keychain-service lookup; on Linux srt
+    # runs under bubblewrap, which has no such rule.
+    if sys.platform == "darwin":
+        findings.append(
+            _finding(
+                "posture-keychain-readable",
+                Fidelity.UNSUPPORTED,
+                "posture",
+                SRT_KEYCHAIN_READABLE_WARNING,
+            )
+        )
     document: dict[str, Any] = {
         "enabled": True,
         "filesystem": _filesystem(policy, findings),

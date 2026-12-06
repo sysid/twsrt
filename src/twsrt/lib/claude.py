@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 import json
+import sys
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
 from twsrt.lib.capabilities import resolve_features
 from twsrt.lib.extensions import ALLOWLISTS, entries
-from twsrt.lib.fidelity import SRT_NESTED_GIT_HOOKS_WARNING, Fidelity, Finding
+from twsrt.lib.fidelity import (
+    SRT_KEYCHAIN_READABLE_WARNING,
+    SRT_NESTED_GIT_HOOKS_WARNING,
+    Fidelity,
+    Finding,
+)
 from twsrt.lib.jsonc import read_json_object
 from twsrt.lib.models import AppConfig, DiffResult
 from twsrt.lib.policy import Policy
@@ -90,6 +96,17 @@ class ClaudeGenerator:
                 SRT_NESTED_GIT_HOOKS_WARNING,
             ),
         ]
+        # macOS only: the Seatbelt profile's keychain-service lookup; on Linux
+        # Claude Code runs under bubblewrap, which has no such rule.
+        if sys.platform == "darwin":
+            findings.append(
+                _finding(
+                    "posture-keychain-readable",
+                    Fidelity.UNSUPPORTED,
+                    "posture",
+                    SRT_KEYCHAIN_READABLE_WARNING,
+                )
+            )
         permissions: dict[str, Any] = {"deny": [], "allow": [], "ask": []}
         sandbox: dict[str, Any] = {}
         _filesystem(policy, permissions, sandbox, findings)

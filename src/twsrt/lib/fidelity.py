@@ -71,6 +71,7 @@ CODES: dict[str, str] = {
     "posture-fail-open": "fail-closed is not expressible in user scope",
     "posture-silent-deactivation": "another config layer can silently deactivate the profile",
     "posture-nested-git-hooks": "git control files outside a granted repository's own .git stay writable",
+    "posture-keychain-readable": "sandboxed commands can read macOS keychain items",
 }
 
 # ADR 0013 (twsrt-catalog H23, copilot-cli B08): the part of the rule no entry
@@ -113,6 +114,27 @@ CODEX_NESTED_GIT_HOOKS_WARNING = (
     "repository when it lies inside another writable root such as /tmp or $TMPDIR, "
     "a bare repository and a core.hooksPath directory stay writable, so a sandboxed "
     "command can plant a hook that runs unsandboxed"
+)
+
+
+# srt 0.0.83 macos-sandbox-utils.js: the fixed part of the macOS profile allows
+# mach-lookup of com.apple.SecurityServer, so `security find-generic-password`
+# works inside the sandbox. Claude Code runs on the same profile.
+SRT_KEYCHAIN_READABLE_WARNING = (
+    "on macOS, sandboxed commands can read keychain items: the sandbox profile "
+    "always allows the keychain service (com.apple.SecurityServer), and no "
+    "setting turns it off"
+)
+
+# Codex allows com.apple.SecurityServer only in its network-enabled Seatbelt
+# policy (codex-rs seatbelt_network_policy.sbpl); twsrt always emits
+# network.enabled = true and filters with the domains table.
+CODEX_KEYCHAIN_READABLE_WARNING = (
+    "on macOS, sandboxed commands can read keychain items whenever the profile "
+    "enables network; twsrt enables it for every policy, network off included, "
+    "because the domains table does the filtering. Codex has no keychain "
+    "setting; only a network-disabled profile, which twsrt does not emit, "
+    "blocks it"
 )
 
 

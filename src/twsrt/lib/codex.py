@@ -6,6 +6,7 @@ import json
 import os
 import shlex
 import stat
+import sys
 import tempfile
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -13,7 +14,12 @@ from typing import Any
 import tomlkit
 
 from twsrt.lib.capabilities import resolve_features
-from twsrt.lib.fidelity import CODEX_NESTED_GIT_HOOKS_WARNING, Fidelity, Finding
+from twsrt.lib.fidelity import (
+    CODEX_KEYCHAIN_READABLE_WARNING,
+    CODEX_NESTED_GIT_HOOKS_WARNING,
+    Fidelity,
+    Finding,
+)
 from twsrt.lib.models import AppConfig, DiffResult
 from twsrt.lib.policy import Policy, without_port
 
@@ -283,6 +289,17 @@ def _translate(
             CODEX_NESTED_GIT_HOOKS_WARNING,
         ),
     ]
+    # macOS only: the Seatbelt policy's keychain-service lookup; Codex's Linux
+    # sandbox has no such rule.
+    if sys.platform == "darwin":
+        findings.append(
+            _finding(
+                "posture-keychain-readable",
+                Fidelity.UNSUPPORTED,
+                "posture",
+                CODEX_KEYCHAIN_READABLE_WARNING,
+            )
+        )
     fs = policy.filesystem
     workspace_rules: dict[str, str] = {}
     additional_workspace_roots: dict[str, bool] = {}
