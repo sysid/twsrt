@@ -117,7 +117,7 @@ OWNED: dict[str, dict[str, str]] = {
     "copilot": {
         "sandbox.enabled": "posture",
         "sandbox.allowBypass": "posture",
-        "sandbox.keychainAccess": "posture",
+        # Also holds the posture key seatbelt.keychainAccess (fixed off).
         "sandbox.userPolicy": "filesystem and network",
         "sandbox.credentials": "credentials",
         "allowedUrls": "network",

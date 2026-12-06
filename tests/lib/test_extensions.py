@@ -80,6 +80,9 @@ class TestRejected:
             ("srt", {"bogus": 1}),
             ("codex", {"model": "x"}),
             ("copilot", {"sandbox": {"bogus": 1}}),
+            # Copilot reads the keychain switch only below userPolicy.seatbelt;
+            # a top-level sandbox.keychainAccess is no key twsrt writes.
+            ("copilot", {"sandbox": {"keychainAccess": True}}),
         ],
     )
     def test_keys_not_on_the_allowlist_fail(self, vendor: str, block: dict) -> None:
