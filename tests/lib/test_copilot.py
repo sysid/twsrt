@@ -382,6 +382,8 @@ class TestCopilotSettings:
 
 
 class TestCopilotKeychain:
+    """FR-016: a posture property the target provides gets no finding."""
+
     def test_keychain_is_not_reported_because_copilot_turns_it_off(
         self, gen: CopilotGenerator, config: AppConfig
     ) -> None:

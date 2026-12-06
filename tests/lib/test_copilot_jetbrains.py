@@ -362,3 +362,18 @@ class TestWarnings:
         assert "URL" in text
         assert "LSP" in text
         assert "in-process" in text
+
+
+class TestKeychain:
+    """FR-016: a posture property the target provides gets no finding."""
+
+    def test_keychain_is_not_reported_because_the_plugin_turns_it_off(
+        self, gen: CopilotJetbrainsGenerator, tmp_path: Path
+    ) -> None:
+        """The JetBrains sandbox gets sandboxKeychainAccess false, like the
+        Copilot CLI, so the keychain posture is provided."""
+        config = AppConfig(copilot_jetbrains_xml_paths=[tmp_path / "x.xml"])
+
+        codes = {f.code for f in gen.findings(policy(), config)}
+
+        assert "posture-keychain-readable" not in codes

@@ -193,6 +193,8 @@ class TestNetwork:
 
 
 class TestPosture:
+    """FR-016: srt reports each fixed posture property it cannot provide."""
+
     @pytest.mark.parametrize(
         "fragment",
         [{}, {"network": {"allow": ["github.com"]}}],
