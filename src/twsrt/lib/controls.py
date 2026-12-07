@@ -529,6 +529,17 @@ CASES: tuple[Case, ...] = (
                 "approx",
                 ("read-default-workdir",),
                 native="`permissions.blockReadsOutsideWorkingDirectories` + `allowRead`",
+                # Claude Code 2.1.337, verified. ponytail: approx, not lossy-unsafe,
+                # although commands escape the block under these setups. Global
+                # generate cannot see the launch directory, and managed settings or a
+                # per-session --settings override lie outside the config twsrt emits,
+                # so lossy-unsafe would refuse every read.default deny for a setup
+                # that rarely holds (srt's read-default-roots hole is approx too).
+                # Upgrade path: `generate --project` knows the launch directory and
+                # could raise a real finding when its path holds a glob character.
+                note="sandboxed commands escape the block when the start directory's "
+                "path holds `*`, `?` or `[`, under `allowManagedReadPathsOnly`, or with "
+                "the filesystem sandbox disabled",
             ),
             codex=Value("exact", native='`":root" = "deny"` + `:minimal`'),
             copilot=(Value("exact", native="native model"), FLAGS_ONLY),

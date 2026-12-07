@@ -1528,6 +1528,26 @@ class TestTranslationTable:
             gen.findings(pol, config)
         )
 
+    def test_read_default_deny_names_each_setup_that_lifts_the_block_for_commands(
+        self, gen: ClaudeGenerator, config: AppConfig
+    ) -> None:
+        # Claude Code 2.1.337 does not apply blockReadsOutsideWorkingDirectories to sandboxed
+        # commands when the start directory's path holds `*`, `?` or `[` (verified: a file
+        # outside stayed readable), under allowManagedReadPathsOnly, or with the filesystem
+        # sandbox disabled. Only the first has a user-side remedy, so it alone carries one.
+        pol = policy({"filesystem": {"read": {"default": "deny"}}})
+        (finding,) = [
+            f for f in gen.findings(pol, config) if f.code == "read-default-workdir"
+        ]
+        assert (
+            "Sandboxed commands escape the block when the start directory's path holds "
+            "`*`, `?` or `[`: start Claude in a directory without these characters."
+        ) in finding.message
+        assert (
+            "allowManagedReadPathsOnly in managed settings, or a disabled filesystem "
+            "sandbox, also lifts the block for commands."
+        ) in finding.message
+
     def test_local_binding_and_sockets_are_approx(
         self, gen: ClaudeGenerator, config: AppConfig
     ) -> None:

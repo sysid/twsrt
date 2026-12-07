@@ -270,7 +270,11 @@ def _filesystem(
                 Fidelity.APPROX,
                 "filesystem.read.default",
                 "Claude blocks reads outside its working directories; "
-                "read.allow reopens paths through sandbox.filesystem.allowRead",
+                "read.allow reopens paths through sandbox.filesystem.allowRead. "
+                "Sandboxed commands escape the block when the start directory's "
+                "path holds `*`, `?` or `[`: start Claude in a directory without "
+                "these characters. allowManagedReadPathsOnly in managed settings, "
+                "or a disabled filesystem sandbox, also lifts the block for commands.",
             )
         )
 
