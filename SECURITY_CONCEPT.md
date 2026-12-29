@@ -22,11 +22,11 @@ Combined with a kernel sandbox (srt, or the agent's native sandbox) this gives *
 depth**: the kernel confines every spawned command, the agent's permission engine checks every
 tool call. Neither layer alone is sufficient (§4).
 
-**Key invariant.** For one invocation, the compiled policy is determined by the selected
-profile's fragments plus the policy-file denies the compiler adds (§3.4). Each target's output is
-determined by the compiled policy plus that target's `[credential_features]` and
-`[fidelity.accept]` entries. `generate` never writes a fragment; the compiled policy and the
-sections twsrt owns in target files are generated, never hand-edited.
+**Key invariant.** The selected profile's fragments and the rules the compiler adds (§3.4)
+determine the compiled policy. The compiled policy, the `[targets]` you configure and their
+`[credential_features]` determine each target's output; `[fidelity.accept]` only decides whether it
+is written. `generate` never writes a fragment; the compiled policy and the sections twsrt owns in
+target files are generated, never hand-edited.
 
 ## 2. Threat model
 
@@ -167,9 +167,9 @@ these paths portably, so the compiler injects them: absolute (`~/…` below the 
 because srt anchors relative entries at its launch directory, and behind a symlink also as the
 real path (§7.4) ([ADR 0008](doc/adr/0008-policy-files-are-write-denied.md)).
 
-The other agent target files are not added. Claude Code's and Copilot CLI's sandboxes
-write-protect their own settings files themselves; Codex protects `.codex` only directly under a
-writable root, and whether the JetBrains plugin protects `github-copilot.xml` is not known (§7.1).
+Agent settings files are protected per target: Claude Code's sandbox write-protects its own, and
+twsrt makes Copilot's `settings.json` and each `github-copilot.xml` read-only in the policy it gives
+Copilot. Codex protects `.codex` only directly under a writable root (§7.1).
 
 **A write grant on a repository is not an execution grant.** Copilot makes `.git/config` and
 `.git/hooks` read-only only in the session's repository; srt, and Claude Code on it, also in the
@@ -312,11 +312,10 @@ A security document that omits known gaps is worse than none.
   `extensions.claude` likewise passes `sandbox.ignoreViolations` and `sandbox.enableWeaker*`.
 - **Accepted findings.** An entry in `[fidelity.accept]` is a deliberate hole; `generate` keeps
   reporting it.
-- **Codex and JetBrains configuration under a broad grant.** twsrt does not write-deny the
-  target files it writes. Codex protects `.codex` only directly under a writable root, so a grant
-  on a parent of the home directory leaves `~/.codex/config.toml` writable; whether the JetBrains
-  plugin protects `github-copilot.xml` is not known. No finding reports either. Do not grant
-  writes on a parent of an agent's configuration directory.
+- **Rule files under a broad grant.** twsrt does not write-deny `codex_config`, `codex_rules` or
+  the Copilot flag file `copilot_output`. Codex protects `.codex` only directly under a writable
+  root, so a grant on a parent of the home directory leaves `~/.codex` writable. No finding
+  reports it. Do not grant writes on a parent of these files.
 - **Glob rules on Linux.** srt on Linux, and Claude Code on its bundled copy, skip every write
   glob except a trailing `/**` and expand read-deny globs when each command starts (srt 0.0.83
   source, not probed). A read-deny glob therefore loses its implied write deny (§7.5), a write-deny
@@ -407,7 +406,7 @@ everything by default and allows writes only where configured:
 ```
 (deny default)                          ← everything not allowed below is denied, writes included
 (allow file-write* <allowOnly>)         ← srt's own paths + allowWrite
-(deny  file-write* <denyWithinAllow>)   ← denyWrite, and nothing else
+(deny  file-write* <denyWithinAllow>)   ← denyWrite plus srt's fixed .git denies, never denyRead
 ```
 
 `~/.ssh` or `~/.aws/credentials` are unwritable because no `allowWrite` entry covers them; their
@@ -449,16 +448,14 @@ denies without a witness location are `SKIP`).
 | Claude Code | Edit and Write tools blocked by the `Edit` deny; for commands, Claude folds `Edit` denies into its sandbox write rules ([ADR 0002](doc/adr/0002-claude-file-rules-as-permission-rules.md), live verification pending) |
 | Codex | filesystem `deny`, which outranks `read`; not runtime-verified |
 
-**Evidence**, srt 0.0.83 as installed (`dist/sandbox/`):
+**Evidence** (srt's `dist/sandbox/`, read for 0.0.83):
 
-- `sandbox-manager.js:1717` (`getFsWriteConfig`): `denyWithinAllow` is `filesystem.denyWrite`
-  only.
-- `macos-sandbox-utils.js:634` (`generateReadRules`), `:703` (`generateWriteRules`) and `:365`
-  (`generateReadDenyUnlinkRules`): the rules above.
-- `sandbox-utils.js:504-516`: the default writable paths.
-- First analysed on 0.0.78 with generated profiles (2026-10-02); runtime-confirmed by Tom on
-  2026-10-03 with `srt -s`: inside `allowWrite`, a read-denied file was overwritten without a
-  `denyWrite`.
+- `sandbox-manager.js`, `getFsWriteConfig`: `denyWithinAllow` comes from `filesystem.denyWrite`,
+  never from `denyRead`.
+- `macos-sandbox-utils.js`, `generateReadRules`, `generateWriteRules` and
+  `generateReadDenyUnlinkRules`: the rules above.
+- Confirmed at runtime on 2026-10-03 with `srt -s`: inside `allowWrite`, a read-denied file was
+  overwritten without a `denyWrite`.
 - Linux (bubblewrap) is not probed. From the srt 0.0.83 source, srt skips every write glob there
   except a trailing `/**`, so the implied write deny of a read-deny glob is lost on Linux (§7.1).
 
@@ -473,7 +470,7 @@ Declared secrets are removed or masked per target
 | Body read-back at inject hosts | With `mask`, srt substitutes the real value in request bodies too: an agent can post the placeholder to a host that stores content (Jira, Confluence) and read the real value back | Mask only read-only tokens at such hosts; prefer `deny` |
 | Confused deputy | The proxy injects the real value into any request to an inject host, whatever the agent sends | Keep inject hosts narrow (exact hosts); srt reports an allowed wildcard overlapping an inject host (`credential-overlapping-wildcard`) |
 | TLS termination | Terminated hosts are dialed directly, bypassing `HTTPS_PROXY` (`credential-direct-dial`). srt refuses masking without termination, so twsrt requires `tls-terminate` for srt `mask`. Claude terminates every allowed host without `tls-terminate` by design (`credential-terminates-all`), with it on Claude Code ≤ 2.1.332, which drops the derived scope; 2.1.358 honors it, versions in between are not checked (`credential-tls-scope-dropped`) | Keep Claude on `deny`, or use `tls-terminate` with Claude Code 2.1.358 or later |
-| Unproven substitution | srt and Copilot `mask` are experimental until verified on the corporate network | `approx` `credential-injection-unproven` on every run; `deny` is the default |
+| Unproven substitution | srt and Copilot `mask` are experimental: substitution is not yet proven end to end | `approx` `credential-injection-unproven` on every run; `deny` is the default |
 | JetBrains | Cannot remove or mask variables | Each declared variable is `lossy-unsafe`; accepted, it stays visible with its real value |
 | Keychain and credential helpers | Secrets reachable through the OS keychain or git/gh helpers are outside `credentials`. On macOS, sandboxed commands can read keychain items (`security find-generic-password`): under srt and Claude always, since their profile allows the keychain service and no setting removes it; under Codex whenever the profile enables network, which twsrt does for every policy, network off included. Reported as `posture-keychain-readable` | Copilot CLI and JetBrains: keychain fixed off, but git and gh authentication fixed on. srt, Claude, Codex: none in twsrt; per-item keychain access controls are not analysed |
 

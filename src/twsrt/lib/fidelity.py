@@ -36,7 +36,7 @@ CODES: dict[str, str] = {
     "path-relative-dropped": "a cwd-relative path the target cannot anchor was dropped",
     "read-carve-out-dropped": "a read grant inside a read deny was dropped (deny wins)",
     "write-deny-glob-widened": "a write-deny glob also denies reading",
-    "path-allow-skipped": "a write grant the target cannot express was skipped",
+    "path-allow-skipped": "a grant the target cannot express was skipped",
     "path-deny-overrides-grant": "a grant equal to a deny was skipped; the deny wins",
     # network
     "host-apex-split": "**.x was emitted as x plus *.x",

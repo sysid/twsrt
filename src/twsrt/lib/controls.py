@@ -339,17 +339,15 @@ CASES: tuple[Case, ...] = (
             codex=Value(
                 "gap",
                 note="Codex protects `.codex` only directly under a writable root; a "
-                "grant on a parent of `~` leaves config.toml writable; twsrt does not "
-                "write-deny it and no finding says so",
+                "grant on a parent of `~` leaves config.toml and the rules file "
+                "writable; twsrt does not write-deny them and no finding says so",
             ),
             copilot=(
-                Value("exact", native="Copilot's sandbox protects its own settings"),
+                Value("exact", native="`settings.json` in `readonlyPaths`"),
                 FLAGS_ONLY,
             ),
             copilot_jetbrains=Value(
-                "gap",
-                note="github-copilot.xml is not write-denied by twsrt; whether the plugin "
-                "protects it is not known; no finding says so",
+                "exact", native="each `github-copilot.xml` in `sandboxReadonlyPaths`"
             ),
         ),
     ),
@@ -805,7 +803,7 @@ CASES: tuple[Case, ...] = (
     Case(
         "write-allow-home",
         "filesystem.write.allow",
-        "`~`",
+        "`~/`",
         _path("write", "allow", ["~/"]),
         (),
         _cells(

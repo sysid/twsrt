@@ -51,6 +51,7 @@ that would be looser than your policy refuses the run unless you accept it.
 
 ```bash
 uv tool install twsrt        # or: pip install twsrt
+npm install -g @anthropic-ai/sandbox-runtime   # srt, for `twsrt test` and the srt target
 
 twsrt config --init          # ~/.config/twsrt/config.toml + policy/base.jsonc
 twsrt edit                   # deny paths, hosts, command rules, secrets
@@ -89,8 +90,13 @@ fragments = ["base"]
 extends = ["default"]
 fragments = ["work"]
 
-[fidelity.accept]                   # lossy-unsafe compromises you accept, per target
-copilot-jetbrains = ["command-rules-missing:*"]
+[fidelity.accept]                   # lossy-unsafe compromises you accept, per target; the refusal
+                                    # prints these lines. Neither target can write-deny a glob
+copilot = ["path-glob-dropped:**/.env", "path-glob-dropped:**/*.pem"]
+copilot-jetbrains = [
+  "path-glob-dropped:**/.env", "path-glob-dropped:**/*.pem",
+  "command-rules-missing:*", "credential-visible:OPENAI_API_KEY",
+]
 
 [credential_features]               # per target; default ["deny"], JetBrains none
 srt = ["deny", "mask", "tls-terminate"]
@@ -159,7 +165,7 @@ How fragments combine: [Profiles](https://github.com/sysid/twsrt/wiki/Profiles#c
 | `commands.ask` | `Bash(…)` ask | Codex default, not restated | `--deny-tool` flag (`lossy-safe`) | — (`lossy-unsafe`) |
 | `credentials` `deny` | `sandbox.credentials.envVars` | `shell_environment_policy.filters` exclude | `--secret-env-vars` flag | — (`lossy-unsafe`) |
 | Built-in tools | in-process, permission rules only | sandboxed subprocesses | in-process, checked in software | in-process, checked in software |
-| Main compromises | CIDR denies dropped (`lossy-unsafe`); relative read grants dropped | write-deny globs become full `deny`; `:port` allows widen to every port (`lossy-unsafe`) | relative path denies and `**/x` deny globs native (anchored at the session cwd, globs expanded per command); `/**/x` and `~/**/x` denies dropped (`lossy-unsafe`); other bounded globs expanded once; `:port` allows widen (`lossy-unsafe`); `ask` becomes a deny | as Copilot CLI, but relative and unbounded path denies dropped (`lossy-unsafe`); no URL rules, no command rules, no credential removal |
+| Main compromises | CIDR denies dropped (`lossy-unsafe`); relative read grants dropped | write-deny globs become full `deny`; `:port` allows widen to every port (`lossy-unsafe`) | relative path denies and `**/x` read-deny globs native (anchored at the session cwd, globs expanded per command); `/**/x` and `~/**/x` read denies and unbounded write-deny globs dropped (`lossy-unsafe`); other bounded globs expanded once; `:port` allows widen (`lossy-unsafe`); `ask` becomes a deny | as Copilot CLI, but relative and unbounded path denies dropped (`lossy-unsafe`); no URL rules, no command rules, no credential removal |
 
 | Agent | Must know |
 |---|---|

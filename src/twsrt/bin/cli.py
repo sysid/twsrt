@@ -575,7 +575,7 @@ def generate(
     project: bool = typer.Option(
         False,
         "--project",
-        help="Claude only: target ./.twsrt/<profile>/ in the current directory instead "
+        help="Claude and srt only: target ./.twsrt/<profile>/ in the current directory instead "
         "of the global paths. With -w, stdout is that directory",
     ),
     show_findings: bool = typer.Option(

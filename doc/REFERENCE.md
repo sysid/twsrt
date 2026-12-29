@@ -38,7 +38,7 @@ the concepts; the threat model and rationale are in [SECURITY_CONCEPT.md](../SEC
 `config.toml` (default `~/.config/twsrt/config.toml`, override with `-c`). Relative
 paths resolve from its directory; `~` and absolute paths work everywhere. `twsrt
 config --init` writes the required keys and every optional key commented out with
-its default. Unknown keys are load errors; nothing is silently ignored. A file with
+an example value. Unknown keys are load errors; nothing is silently ignored. A file with
 `schema_version` other than 2 or a `[sources]` table (twsrt 4.x) fails with a pointer to
 `twsrt migrate`.
 
@@ -99,7 +99,7 @@ Global options go before the subcommand: `-c/--config PATH`, `-v/--verbose`,
 | `show [policy\|srt] [-p P]` | The compiled policy exactly as `-w` writes it, or its srt rendering |
 | `generate [target] [-p P] [--findings]` | Preview: each target's translation on stdout; every finding, grouped by target, and the files `-w` would write on stderr. Same compile, merge and refusal checks as `-w` |
 | `generate [target] [-p P] -w [--findings]` | Writes `policy_output` and the selected targets, each atomically, only after all rendered; prints one finding summary per target (`--findings`: every finding) |
-| `diff [target] [-p P]` | Compiles the fragments itself, so no `generate` first. Exit `0` clean, `1` drift, `2` a target missing |
+| `diff [target] [-p P]` | Compiles the fragments itself, so no `generate` first. Exit `0` clean, `1` drift (a missing srt or JetBrains file counts as drift) or an error, `2` a missing Claude, Codex or Copilot CLI file |
 | `test …` | [Sandbox probes](#sandbox-probes) |
 | `doctor …` | [Doctor checks](#doctor-checks) |
 | `migrate --out DIR` | Converts the 4.x configuration given with `-c` into schema 2 under the new or empty `DIR`; lists srt keys moved into extensions on stderr; touches nothing else |
@@ -271,7 +271,7 @@ The native form is documentation only; golden fixtures pin the generated files.
 | `posture.no-escape-hatch` | fixed | exact → no escape hatch | exact → `sandbox.allowUnsandboxedCommands: false` | exact → `.rules` only `forbidden`, never `allow` | exact → `sandbox.allowBypass: false`; flags only (no `copilot_settings`): n/a: srt enforces it | exact → bypass off |
 | `posture.persistence-paths` | git control files of repositories the agent can write | unsupported → granted repositories' `.git/config`, `.git/hooks` write-denied (`posture-nested-git-hooks`): ADR 0013; repositories below a grant stay writable | unsupported → as srt (`posture-nested-git-hooks`): ADR 0013 | unsupported → `.git` read-only directly under each writable root (`posture-nested-git-hooks`): ADR 0013 | unsupported → `readonlyPaths` for granted repositories' git control files (`posture-nested-git-hooks`): ADR 0013; flags only (no `copilot_settings`): n/a: srt enforces it | unsupported → as Copilot (`posture-nested-git-hooks`): ADR 0013 |
 | `posture.persistence-paths` | twsrt's own policy files | exact → write-denied in every compile: ADR 0008 | exact → as srt: ADR 0008 | exact → as srt: ADR 0008 | exact → as srt: ADR 0008 | exact → as srt: ADR 0008 |
-| `posture.persistence-paths` | the agent's own configuration file | exact → srt settings are a policy file: ADR 0008 | exact → Claude Code's sandbox write-protects its settings files and most of `~/.claude` regardless of `allowWrite` | **gap**: Codex protects `.codex` only directly under a writable root; a grant on a parent of `~` leaves config.toml writable; twsrt does not write-deny it and no finding says so | exact → Copilot's sandbox protects its own settings; flags only (no `copilot_settings`): n/a: srt enforces it | **gap**: github-copilot.xml is not write-denied by twsrt; whether the plugin protects it is not known; no finding says so |
+| `posture.persistence-paths` | the agent's own configuration file | exact → srt settings are a policy file: ADR 0008 | exact → Claude Code's sandbox write-protects its settings files and most of `~/.claude` regardless of `allowWrite` | **gap**: Codex protects `.codex` only directly under a writable root; a grant on a parent of `~` leaves config.toml and the rules file writable; twsrt does not write-deny them and no finding says so | exact → `settings.json` in `readonlyPaths`; flags only (no `copilot_settings`): n/a: srt enforces it | exact → each `github-copilot.xml` in `sandboxReadonlyPaths` |
 | `posture.in-process-tools` | built-in file and fetch tools | n/a: srt runs commands only | exact → `Read()`, `Edit()`, `WebFetch()` permission rules mirror the policy: checked by Claude Code in software (ADR 0002) | **gap** → file tools confined by the sandbox: web search runs outside the sandbox and no finding says so | unsupported → built-in tools follow the sandbox policy in software (`posture-software-checks`); flags only (no `copilot_settings`): exact → `--deny-tool`, `--deny-url` | unsupported → software checks; web fetch not restricted (`posture-software-checks`, `posture-unconfined-tools`) |
 | `posture.keychain-off` | macOS keychain items | on macOS: unsupported (`posture-keychain-readable`): the profile always allows the keychain service; on Linux: n/a: no macOS keychain; Linux secret services not assessed | on macOS: unsupported (`posture-keychain-readable`): runs on the srt profile; on Linux: n/a: no macOS keychain; Linux secret services not assessed | on macOS: unsupported (`posture-keychain-readable`): readable whenever network is enabled, which twsrt always emits; on Linux: n/a: no macOS keychain; Linux secret services not assessed | exact → `sandbox.userPolicy.seatbelt.keychainAccess: false`; flags only (no `copilot_settings`): n/a: srt's keychain posture applies | exact → `sandboxKeychainAccess: false` |
 | `posture.confine-mcp-lsp-hooks` | MCP servers, LSP servers, hooks | n/a: srt runs commands only | unsupported (`posture-unconfined-tools`): MCP servers and hooks run outside the sandbox | unsupported (`posture-unconfined-tools`): MCP servers and hooks run outside the sandbox | exact → `sandboxMcpServers`, `sandboxLspServers`, `sandboxExtensions`; flags only (no `copilot_settings`): n/a: srt confines what it launches | unsupported (`posture-unconfined-tools`): no LSP or extension sandbox switch |
@@ -289,7 +289,7 @@ The native form is documentation only; golden fixtures pin the generated files.
 | `filesystem.read.allow` | glob other than a bounded prefix | exact → `allowRead` | exact → `allowRead` | exact → `read` | lossy-safe → dropped (`path-glob-dropped`); flags only (no `copilot_settings`): n/a: srt enforces it | lossy-safe → dropped (`path-glob-dropped`) |
 | `filesystem.write.allow` | absolute path | exact → `allowWrite` | exact → `Edit` allow (ADR 0002) | exact → workspace root | exact → `readwritePaths`; flags only (no `copilot_settings`): n/a: srt enforces it | exact → `readwritePaths` |
 | `filesystem.write.allow` | relative path | exact → `allowWrite` | exact → `Edit` allow, anchored at the launch cwd | exact → `write` | exact → `readwritePaths`; flags only (no `copilot_settings`): n/a: srt enforces it | lossy-safe → skipped (`path-allow-skipped`) |
-| `filesystem.write.allow` | `~` | exact → `allowWrite` | exact → `Edit` allow | lossy-safe → skipped (`path-allow-skipped`) | exact → `readwritePaths`; flags only (no `copilot_settings`): n/a: srt enforces it | exact → `readwritePaths` |
+| `filesystem.write.allow` | `~/` | exact → `allowWrite` | exact → `Edit` allow | lossy-safe → skipped (`path-allow-skipped`) | exact → `readwritePaths`; flags only (no `copilot_settings`): n/a: srt enforces it | exact → `readwritePaths` |
 | `filesystem.write.allow` | `/` | exact → `allowWrite` | exact → `Edit` allow | lossy-safe → skipped (`path-allow-skipped`) | exact → `readwritePaths`; flags only (no `copilot_settings`): n/a: srt enforces it | exact → `readwritePaths` |
 | `filesystem.write.allow` | glob | on macOS: exact → `allowWrite`; on Linux: **gap**: the sandbox on Linux skips a write glob; twsrt reports nothing | on macOS: exact → `Edit` allow; on Linux: **gap**: the sandbox on Linux skips a write glob; twsrt reports nothing | lossy-safe → skipped (`path-allow-skipped`) | lossy-safe → dropped (`path-glob-dropped`); flags only (no `copilot_settings`): n/a: srt enforces it | lossy-safe → dropped (`path-glob-dropped`) |
 | `filesystem.write.allow` | covered by a write deny (`P` and `P/**`) | exact | exact | lossy-safe → grant kept; the deny glob becomes `deny` (`write-deny-glob-widened`) | lossy-safe → skipped (`path-deny-overrides-grant`); flags only (no `copilot_settings`): n/a: srt enforces it | lossy-safe → skipped (`path-deny-overrides-grant`) |
@@ -352,7 +352,7 @@ target. `doctor` reports an entry that matches no finding in any profile (`stale
 | `path-relative-dropped` | a cwd-relative path the target cannot anchor was dropped |
 | `read-carve-out-dropped` | a read grant inside a read deny was dropped (deny wins) |
 | `write-deny-glob-widened` | a write-deny glob also denies reading |
-| `path-allow-skipped` | a write grant the target cannot express was skipped |
+| `path-allow-skipped` | a grant the target cannot express was skipped |
 | `path-deny-overrides-grant` | a grant equal to a deny was skipped; the deny wins |
 | `host-apex-split` | **.x was emitted as x plus *.x |
 | `host-deny-subdomains` | a denied host also denies its subdomains |
@@ -570,14 +570,14 @@ Existing hand-maintained `~/.claude/settings.json`:
       "Bash(npm test:*)",
       "mcp__memory__store",
       "WebFetch(domain:old.example.com)"
-    ]
+    ],
+    "additionalDirectories": ["/home/user/other-project"]
   },
   "hooks": {
     "PreToolUse": [
       { "matcher": "Bash", "hooks": [{ "type": "command", "command": "my-hook" }] }
     ]
   },
-  "additionalDirectories": ["/home/user/other-project"],
   "sandbox": {
     "network": {
       "allowedDomains": ["old.example.com"],
@@ -615,7 +615,6 @@ are left out for brevity; twsrt re-appends the keys it owns, so the real key ord
       { "matcher": "Bash", "hooks": [{ "type": "command", "command": "my-hook" }] }
     ]
   },
-  "additionalDirectories": ["/home/user/other-project"],
   "sandbox": {
     "network": {
       "allowedDomains": ["*.github.com", "github.com"],
@@ -642,8 +641,8 @@ What changed and what did not:
     ├─ Bash(npm test:*)     ← PRESERVED
     ├─ mcp__memory__store   ← PRESERVED
     └─ WebFetch(domain:...) ← REPLACED  (old.example.com gone, github.com added)
+  permissions.additionalDirectories  ← PRESERVED
   hooks                     ← PRESERVED
-  additionalDirectories     ← PRESERVED
   sandbox.network
     ├─ allowedDomains       ← REPLACED
     ├─ deniedDomains        ← REPLACED  (hand-added hosts dropped, warned)
@@ -711,7 +710,7 @@ claude --setting-sources
 | 2 | List keys (`permissions.deny`, `sandbox.filesystem.*`, `sandbox.network.allowedDomains`, …) are combined across scopes; a scope can add entries but never remove another scope's | documented, settings.md and sandboxing.md |
 | 3 | No setting subtracts an entry defined in another scope | no such mechanism found in the settings, permissions or sandboxing docs (searched 2026-10-02) |
 | 4 | `--setting-sources` takes a comma list of `user`, `project`, `local`; managed settings always load | documented, cli-reference.md |
-| 5 | `--setting-sources project,local --settings X` in an interactive session skips the user file and applies `X` | the docs do not say whether the flag applies to interactive sessions; verified manually by Tom on 2026-10-02 |
+| 5 | `--setting-sources project,local --settings X` in an interactive session skips the user file and applies `X` | the docs do not say whether the flag applies to interactive sessions; verified by hand on 2026-10-02 |
 | 6 | User, project, local and managed settings files are watched and reloaded mid-session; a `--settings` file is not | documented, settings.md "When edits take effect"; watcher skips `flagSettings` (2.1.331 binary) |
 | 7 | `allowUnsandboxedCommands: false` from `--settings` makes the sandbox admin-required | documented, sandboxing.md (2.1.285 or later) |
 
@@ -1018,8 +1017,8 @@ redundant copy, and names the earlier one.
 | `profile-generate` | error | A profile compiles, but a configured target fails to render it; one finding per target |
 | translation codes ([Findings](#findings)) | error / info | Every translation finding of every profile and configured target, located `profile 'P': <target>`: an unaccepted `lossy-unsafe` finding is an error (generate would refuse), everything else info |
 | `stale-accept` | warning | A `[fidelity.accept]` entry matches no finding in any profile; remove it |
-| `profile-incomplete` | warning | A profile resolves to no fragment, so `-p NAME` fails. Legitimate for mixins used only via `extends` |
-| `subsumed-rule` | warning | An entry is already covered by another entry in the same list: a path below a listed directory (`dir` and `dir/**` count as equal; `.` covers every relative path), a wildcard domain below a broader `*.`/`**.` wildcard or `*` (a concrete host is never flagged: `twsrt test` checks a wildcard only by srt's filter decision, the concrete host is its only end-to-end probe), a command extending a listed command (`rm -rf` under `rm`; Claude emits `Bash(rm *)`) |
+| `profile-incomplete` | warning | A profile resolves to no fragment, or states no `filesystem.read.default`, so `-p NAME` fails. Legitimate for mixins used only via `extends` |
+| `subsumed-rule` | warning | An entry is already covered by another entry in the same list: a path below a listed directory (`dir` and `dir/**` count as equal; `.` covers every relative path), a wildcard domain below a broader `*.`/`**.` wildcard (a concrete host is never flagged: `twsrt test` checks a wildcard only by srt's filter decision, the concrete host is its only end-to-end probe), a command extending a listed command (`rm -rf` under `rm`; Claude emits `Bash(rm *)`) |
 | `duplicate-rule` | warning | The same entry appears in two fragments of one profile |
 | `inherited-fragment` | warning | A profile selects a fragment its `extends` chain already selects |
 | `redundant-extends` | warning | A profile extends a parent it already reaches through another parent |
@@ -1180,8 +1179,8 @@ deny root is probed as srt receives it.
 | `denyWrite` path | existing file | `: >> <file>` | deny | nothing | path absent |
 | `allowWrite` path | directory (`.` = cwd) | `: >> <dir>/.twsrt-probe-<pid>` | allow | file removed after each run | glob; path absent |
 | `allowWrite` path | existing file | `: >> <file>` | allow | nothing | glob; path absent |
-| `allowedDomains` host | — | `curl -sS -m 10 -o /dev/null -I https://<host>/` | allow | nothing | other wildcard shapes (`*`, `api.*.x`) |
-| `deniedDomains` host | — | same curl | deny | nothing | as above |
+| `allowedDomains` host | — | `curl -sS -m 10 -o /dev/null -I https://<host>/` | allow | nothing | never |
+| `deniedDomains` host | — | same curl | deny | nothing | never |
 | `allowedDomains` / `deniedDomains` `*.x` | — | `curl -sS -m 10 -o /dev/null -w '%{http_connect}' https://twsrt-probe.x/`, sandboxed run only | allow / deny | nothing | never |
 | allowlist canary | — | same curl against `example.com`, `.org`, or `.net`, whichever is not allowlisted | deny | nothing | never |
 
@@ -1267,7 +1266,7 @@ deny root is probed as srt receives it.
   curl's exit code is ignored: a missing curl or a broken sandbox yields
   `ERROR` (`000`), never a false `PASS`. `*.x` never matches the apex `x`;
   `twsrt doctor` reports a deny wildcard without its apex
-  (`wildcard-deny-apex`). `*` and mid-label wildcards stay `SKIP`.
+  (`wildcard-deny-apex`).
 - The canary proves allowlist mode is active at all: it dials the first of
   `example.com`, `example.org`, `example.net` that is not allowlisted and
   expects the sandbox to block it. Without it, an empty or ignored allowlist
@@ -1400,8 +1399,8 @@ Derivation and verdict logic are covered by `tests/lib/test_probe.py` and
   denied is enforced. The allowlist canary is the one assertion not derived
   from your own settings.
 - Only srt is exercised; the agents' native sandboxes and command rules are not probed.
-- `denyRead` globs, `*` and mid-label wildcard domains, and globs with wildcards in a
-  non-final segment are reported as `SKIP`, never silently dropped.
+- `denyRead` globs and write globs with wildcards in a non-final segment are reported as `SKIP`,
+  never silently dropped.
 - Probes run one after another; a long allowlist costs one HEAD request per
   domain.
 - Cleanup runs after each run and on timeout, not on Ctrl-C or a crash. An
@@ -1610,8 +1609,8 @@ installs exactly that version. To move to a new version `<new>`:
    path or domain lists. 0.0.83 added `{"path": ..., "literal": true}` path
    entries, which twsrt rejects with `must be a list of strings`.
 4. Set `SRT_SCHEMA_VERSION` to `<new>`; `make srt-schema-check` passes without arguments again.
-5. `grep -rn '0\.0\.<old>' src doc tests scripts README.md SECURITY_CONCEPT.md`:
-   update version pins that claim the current schema. Pins that cite where a
+5. `grep -rnF '<old>' src doc tests scripts README.md SECURITY_CONCEPT.md`, with the full old
+   version: update version pins that claim the current schema. Pins that cite where a
    behaviour was verified (ADRs, probe pattern semantics) stay until re-verified.
 6. `twsrt test`, from a plain terminal and before the merge: enforcement probes against the new srt
    (see [Sandbox probes](#sandbox-probes)).
