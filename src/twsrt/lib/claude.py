@@ -421,8 +421,9 @@ def _credentials(
                 "credential-tls-scope-dropped",
                 Fidelity.APPROX,
                 "tlsTerminate",
-                "Claude <= 2.1.332 drops excludeDomains: every allowed host is "
-                "terminated and dialed directly, bypassing HTTPS_PROXY",
+                "Claude Code 2.1.358 honors excludeDomains, versions up to 2.1.332 "
+                "drop it and terminate every allowed host; terminated hosts are "
+                "dialed directly, bypassing HTTPS_PROXY",
             )
         )
     else:

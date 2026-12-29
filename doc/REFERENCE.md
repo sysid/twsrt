@@ -373,7 +373,7 @@ target. `doctor` reports an entry that matches no finding in any profile (`stale
 | `credential-visible` | a declared variable stays visible to the agent |
 | `credential-mask-as-deny` | a masked variable was removed instead of masked |
 | `credential-terminates-all` | masking terminates TLS for every allowed host |
-| `credential-tls-scope-dropped` | the target drops the derived TLS-termination scope |
+| `credential-tls-scope-dropped` | older versions of the target drop the derived TLS-termination scope |
 | `credential-injection-unproven` | injection is unproven for this target (experimental) |
 | `credential-overlapping-wildcard` | an allowed wildcard covering an inject host stays terminated |
 | `credential-direct-dial` | terminated hosts are dialed directly, bypassing HTTPS_PROXY |
@@ -391,7 +391,7 @@ target. `doctor` reports an entry that matches no finding in any profile (`stale
 |---|---|---|---|---|---|
 | `deny` (remove the variable) | yes | yes | yes | yes (needs `copilot_output`) | no |
 | `mask` (placeholder, substituted at inject hosts) | yes, experimental; requires `tls-terminate` | yes | no | yes (needs `copilot_settings`), experimental | no |
-| `tls-terminate` (termination scoped to inject hosts) | yes | approx (Claude ≤ 2.1.332 drops `excludeDomains`) | no | native, nothing to emit | no |
+| `tls-terminate` (termination scoped to inject hosts) | yes | approx (Claude Code ≤ 2.1.332 drops `excludeDomains`, 2.1.358 honors it) | no | native, nothing to emit | no |
 | Selected when the target is absent from `[credential_features]` | `deny` | `deny` | `deny` | `deny` | none |
 
 Listing a target replaces its default, it does not add to it: `srt = ["mask", "tls-terminate"]`

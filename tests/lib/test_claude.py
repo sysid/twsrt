@@ -1724,6 +1724,12 @@ class TestCredentials:
         assert ("credential-tls-scope-dropped", "approx", "tlsTerminate") in _codes(
             gen.findings(pol, config)
         )
+        (message,) = [
+            f.message
+            for f in gen.findings(pol, config)
+            if f.code == "credential-tls-scope-dropped"
+        ]
+        assert "2.1.358 honors" in message
 
     def test_merge_replaces_entries_and_keeps_other_credential_keys(
         self, gen: ClaudeGenerator, tmp_path: Path

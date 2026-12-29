@@ -1,8 +1,7 @@
 """Credential capability matrix: the one place a vendor capability is recorded.
 
-A vendor gaining a capability (Claude honouring excludeDomains upstream, a
-Codex credential broker) is a change to this table plus a generator branch,
-never a schema change (design MD11, MD12).
+A vendor gaining a capability (such as a Codex credential broker) is a change
+to this table plus a generator branch, never a schema change (design MD11, MD12).
 """
 
 from __future__ import annotations
@@ -14,7 +13,8 @@ TARGETS: tuple[str, ...] = ("srt", "claude", "codex", "copilot", "copilot-jetbra
 
 _SUPPORTED: dict[str, frozenset[str]] = {
     "srt": frozenset(FEATURES),
-    # tls-terminate is approx: Claude <= 2.1.332 drops excludeDomains (P1).
+    # tls-terminate is approx: Claude <= 2.1.332 drops excludeDomains, 2.1.358
+    # honors it.
     "claude": frozenset(FEATURES),
     "codex": frozenset({"deny"}),
     # Copilot scopes its CA to inject hosts itself; nothing to emit.
