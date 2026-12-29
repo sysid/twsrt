@@ -288,3 +288,16 @@ node scripts/diagrams.mjs   # re-render the README and wiki diagrams in doc/diag
 
 After an srt upgrade follow [REFERENCE: After an srt upgrade](doc/REFERENCE.md#after-an-srt-upgrade);
 after an agent upgrade, [REFERENCE: After an agent upgrade](doc/REFERENCE.md#after-an-agent-upgrade).
+
+### Releasing
+
+`.github/workflows/build.yml` checks every pull request and `main` on Python 3.11 to 3.15. A release
+goes through a pull request:
+
+1. `make bump-patch` (or `bump-minor`, `bump-major`) opens the pull request `release/vX.Y.Z` with
+   the version bump and a preview of the release notes.
+2. Merge it and wait for the build on `main`.
+3. `make release` tags the merge commit and creates the GitHub release. It refuses when the pull
+   request is not merged or the build of its merge commit is not green.
+4. The tag starts `.github/workflows/release.yml`, which publishes to PyPI through Trusted
+   Publishing. `make pypi-version` shows the version on PyPI next to the local one.

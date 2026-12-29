@@ -43,7 +43,7 @@ lint:  ## check style with ruff
 
 .PHONY: ty
 ty:  ## check type hint annotations
-	@uvx ty check $(pkg_src)
+	uv run ty check $(pkg_src)
 
 .PHONY: static-analysis
 static-analysis: lint format ty  ## run all static analysis
@@ -57,15 +57,11 @@ pre-commit-install:  ## install pre-commit hooks
 BUILDING:  ## ############################################################
 
 .PHONY: all
-all: clean build publish  ## Build and publish to PyPI
+all: clean build  ## build (GitHub Actions publishes, see `release`)
 
 .PHONY: build
 build: clean format  ## format and build
 	uv build
-
-.PHONY: publish
-publish:  ## publish to PyPI
-	uv run twine upload --verbose dist/*
 
 .PHONY: install-srt
 install-srt:  ## install Anthropic Sandbox Runtime SRT_VERSION globally via npm
@@ -83,36 +79,58 @@ uninstall:  ## uninstall uv tool
 	uv tool uninstall twsrt
 
 .PHONY: bump-major
-bump-major: check-github-token  ## bump-major, tag and push
-	uv run bump-my-version bump --commit --tag major
-	git push && git push --tags
-	@$(MAKE) create-release
+bump-major:  ## open a release PR for the next major version
+	@$(MAKE) release-pr PART=major
 
 .PHONY: bump-minor
-bump-minor: check-github-token  ## bump-minor, tag and push
-	uv run bump-my-version bump --commit --tag minor
-	git push && git push --tags
-	@$(MAKE) create-release
+bump-minor:  ## open a release PR for the next minor version
+	@$(MAKE) release-pr PART=minor
 
 .PHONY: bump-patch
-bump-patch: check-github-token  ## bump-patch, tag and push
-	uv run bump-my-version bump --commit --tag patch
-	git push && git push --tags
-	@$(MAKE) create-release
+bump-patch:  ## open a release PR for the next patch version
+	@$(MAKE) release-pr PART=patch
 
-.PHONY: create-release
-create-release: check-github-token  ## create a release on GitHub via the gh cli
-	@command -v gh >/dev/null || { echo "gh CLI not installed"; exit 1; }
-	@echo "Creating GitHub release for v$(VERSION)"
-	gh release create "v$(VERSION)" --generate-notes --latest
+.PHONY: release-pr
+# The PR description is the release notes GitHub would generate now, to show what is about to ship.
+# --fill alone leaves it empty, because the bump commit has no body.
+release-pr:
+	@test -n "$(PART)" || { echo "use make bump-major, bump-minor or bump-patch"; exit 1; }
+	@git diff --quiet HEAD || { echo "commit or stash your changes first"; exit 1; }
+	git switch main && git pull --ff-only
+	git switch -c "release/v$$(uv run bump-my-version show --increment $(PART) new_version)"
+	uv run bump-my-version bump --commit --no-tag $(PART)
+	git push -u origin HEAD
+	notes="$$(gh api "repos/{owner}/{repo}/releases/generate-notes" \
+		-f tag_name="v$$(cat VERSION)" -f target_commitish=main --jq .body)" && \
+	gh pr create --base main --fill --body "$$notes"
 
-.PHONY: check-github-token
-check-github-token:
-	@if [ -z "$$GITHUB_TOKEN" ]; then \
-		echo "GITHUB_TOKEN is not set. Please export your GitHub token before running this command."; \
-		exit 1; \
-	fi
-	@echo "GITHUB_TOKEN is set"
+.PHONY: release
+# Tag the merge commit of the release PR, not HEAD: another PR may have been merged after the
+# bump, and its changes belong in the next release.
+# Tag only after a green build: the tag publishes, release.yml runs no tests, and PyPI does not
+# accept the same file twice.
+release:  ## after the merge: tag the release PR's merge commit, GH Actions publishes
+	git switch main && git pull --ff-only
+	@v="v$$(cat VERSION)"; \
+	sha="$$(gh pr view "release/$$v" --json mergeCommit --jq '.mergeCommit.oid // empty')"; \
+	test -n "$$sha" || { echo "release/$$v is not merged"; exit 1; }; \
+	conclusion="$$(gh run list --workflow build.yml --commit "$$sha" --event push --limit 1 \
+		--json conclusion --jq '.[].conclusion')"; \
+	test "$$conclusion" = success || { \
+		echo "build on $$sha is not green: $${conclusion:-pending}"; exit 1; }; \
+	gh release create "$$v" --target "$$sha" --generate-notes
+
+# Disabled: a manual upload skips the green build check in `make release`. Kept as a fallback in
+# case Trusted Publishing is not available.
+# .PHONY: publish
+# publish:  ## (fallback) manual PyPI upload via twine
+# 	uvx twine upload --verbose dist/*
+
+.PHONY: pypi-version
+pypi-version:  ## show the latest release on PyPI next to the local version
+	@json="$$(curl -fsS --max-time 15 https://pypi.org/pypi/twsrt/json)" && \
+	printf '%s' "$$json" | jq -r '"PyPI:  \(.info.version)  (uploaded \(.urls[0].upload_time_iso_8601))"' && \
+	echo "local: $(VERSION)"
 
 ################################################################################
 # Clean \
