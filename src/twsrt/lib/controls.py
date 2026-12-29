@@ -541,7 +541,7 @@ CASES: tuple[Case, ...] = (
                 "path holds `*`, `?` or `[`, under `allowManagedReadPathsOnly`, or with "
                 "the filesystem sandbox disabled",
             ),
-            codex=Value("exact", native='`":root" = "deny"` + `:minimal`'),
+            codex=Value("exact", native='`":root" = "deny"` + `":minimal" = "read"`'),
             copilot=(Value("exact", native="native model"), FLAGS_ONLY),
             copilot_jetbrains=Value("exact", native="native model"),
         ),

@@ -574,11 +574,15 @@ def _codes(pol, config: AppConfig | None = None) -> set[tuple[str, str, str]]:
 class TestCodexTranslationTable:
     """FR-040/FR-041: the Codex column of the translation table."""
 
-    def test_read_default_deny_denies_root_on_a_minimal_base(self) -> None:
+    def test_read_default_deny_denies_root_and_reopens_the_platform_paths(self) -> None:
+        """Codex accepts only :read-only, :workspace or a named profile as a
+        parent and refuses to load a profile that extends :minimal (verified
+        with codex 0.172.0 and 0.180.0)."""
         pol = policy({"filesystem": {"read": {"default": "deny", "allow": ["~/docs"]}}})
         profile = _profile(pol)["permissions"]["twsrt"]
-        assert profile["extends"] == ":minimal"
+        assert profile["extends"] == ":workspace"
         assert profile["filesystem"][":root"] == "deny"
+        assert profile["filesystem"][":minimal"] == "read"
         assert profile["filesystem"]["~/docs"] == "read"
 
     def test_read_grant_is_read_access(self) -> None:
