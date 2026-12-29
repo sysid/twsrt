@@ -156,9 +156,9 @@ gave only a false sense of security; `twsrt diff` reports it until then.
 ### 3.4 What the compiler adds
 
 **A read deny implies a write deny.** A path secret enough to hide is never meant to be rewritten:
-overwriting `authorized_keys`, `.git/hooks` or `.env` is an integrity attack worse than reading it. The compiler therefore adds
-every `filesystem.read.deny` entry to `filesystem.write.deny`, and the same string in `read.deny`
-and `write.allow` fails compilation
+overwriting `authorized_keys`, `.git/hooks` or `.env` is an integrity attack worse than reading it.
+The compiler therefore adds every `filesystem.read.deny` entry to `filesystem.write.deny`,
+and the same string in `read.deny` and `write.allow` fails compilation
 ([ADR 0001](doc/adr/0001-deny-read-implies-deny-write.md)). Claude receives the intent as `Read`
 plus `Edit` denies; one `Edit` rule covers every file-editing tool. Why srt needs the explicit
 write deny: §7.5.
