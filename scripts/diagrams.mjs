@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Render the README diagrams to static SVG files in doc/diagrams/.
-// GitHub shows a README image but runs no script and loads no stylesheet, so each
+// Render the README and wiki diagrams to static SVG files in doc/diagrams/.
+// The wiki (twsrt.wiki) loads them from the main branch on raw.githubusercontent.com.
+// GitHub shows an image but runs no script and loads no stylesheet, so each
 // SVG carries its own <style> and a white background (readable in dark mode too).
 // The diagrams are data (boxes on a grid, labelled edges); edit the specs below and
 // re-run instead of editing the SVG files.
@@ -260,6 +261,81 @@ const DIAGRAMS = {
       { text: "generate" },
       { text: "read at runtime", dashed: true },
       { text: "checks (writes nothing)", kind: "accent", dashed: true },
+    ],
+  },
+  // Question: what becomes of one rule on its way to the targets? (wiki: How-It-Works)
+  journey: {
+    title: "One rule, ~/.aws must not be read, on its way into every target",
+    cols: 3, rows: 4, cellW: 290, cellH: 92, boxW: 224,
+    nodes: [
+      { id: "frag", label: "Fragment", sub: "you write one rule", lines: ["`read.deny: ~/.aws`"], col: 0, row: 1.5 },
+      { id: "pol", label: "Compiled policy", sub: "twsrt adds what follows from it", lines: ["`read.deny:  ~/.aws`", "`write.deny: ~/.aws`"], col: 1, row: 1.5, kind: "accent" },
+      { id: "srt", label: "srt", lines: ["`denyRead` + `denyWrite`"], col: 2, row: 0 },
+      { id: "claude", label: "Claude Code", lines: ["`Read(~/.aws)`, `Edit(~/.aws)` deny"], col: 2, row: 1, w: 256 },
+      { id: "codex", label: "Codex", lines: ["filesystem `deny`"], col: 2, row: 2 },
+      { id: "copilot", label: "Copilot CLI, JetBrains", lines: ["`deniedPaths`"], col: 2, row: 3 },
+    ],
+    edges: [
+      { from: "frag", to: "pol", label: "compile" },
+      { from: "pol", to: "srt", route: "vh" }, { from: "pol", to: "claude" },
+      { from: "pol", to: "codex" }, { from: "pol", to: "copilot", route: "vh" },
+    ],
+  },
+  // Question: when does an inexact translation stop the run? (wiki: Findings)
+  findings: {
+    title: "Only a looser translation that nobody accepted stops the run",
+    cols: 4, rows: 3, cellW: 210, cellH: 100, boxW: 172,
+    nodes: [
+      { id: "rule", label: "Policy rule", sub: "translated for one target", col: 0, row: 1 },
+      { id: "exact", label: "exact", sub: "no finding", col: 1, row: 0 },
+      { id: "rep", label: "approx · lossy-safe", sub: "unsupported", col: 1, row: 1 },
+      { id: "unsafe", label: "lossy-unsafe", sub: "looser than the policy", col: 1, row: 2, kind: "danger" },
+      { id: "write", label: "Written", sub: "findings are reported", col: 3, row: 0.5, kind: "success" },
+      { id: "acc", label: "[fidelity.accept]?", sub: "in config.toml", col: 2, row: 2, kind: "attention" },
+      { id: "stop", label: "Run refused", sub: "no file is written", col: 3, row: 2, kind: "danger" },
+    ],
+    edges: [
+      { from: "rule", to: "exact" }, { from: "rule", to: "rep" }, { from: "rule", to: "unsafe" },
+      { from: "exact", to: "write" }, { from: "rep", to: "write" },
+      { from: "unsafe", to: "acc" },
+      { from: "acc", to: "write", label: "yes" },
+      { from: "acc", to: "stop", kind: "danger", label: "no" },
+    ],
+  },
+  // Question: who writes which key of a target file? (wiki: Ownership-and-Extensions)
+  ownership: {
+    title: "Three writers share ~/.claude/settings.json; every key has exactly one",
+    cols: 2, rows: 3.3, cellW: 360, cellH: 112, boxW: 300,
+    nodes: [
+      { id: "core", label: "Core policy + fixed posture", lines: ["`filesystem` `network` `commands`", "`credentials`; sandbox always on"], col: 0, row: 0.15, kind: "accent" },
+      { id: "ext", label: "Extension block", lines: ["`extensions.claude` in a fragment"], col: 0, row: 1.15, kind: "accent" },
+      { id: "you", label: "You, or Claude Code itself", lines: ["by hand or in the UI"], col: 0, row: 2.15 },
+      { id: "owned", label: "Owned keys", lines: ["`permissions.deny`, `sandbox.enabled`, …", "replaced on every `-w`"], col: 1, row: 0.15 },
+      { id: "allow", label: "Allowlisted keys", lines: ["`sandbox.ignoreViolations`, …", "written if set, removed if not"], col: 1, row: 1.15 },
+      { id: "keep", label: "Everything else", lines: ["hooks, model, `excludedCommands`, …", "never touched"], col: 1, row: 2.15 },
+    ],
+    groups: [{ label: "~/.claude/settings.json", cols: [1, 1], rows: [-0.12, 2.27] }],
+    edges: [
+      { from: "core", to: "owned" }, { from: "ext", to: "allow" }, { from: "you", to: "keep", dashed: true },
+    ],
+    legend: [{ text: "written by twsrt" }, { text: "not managed by twsrt", dashed: true }],
+  },
+  // Question: what happens to a key somebody puts into an extension block? (wiki: Ownership-and-Extensions)
+  treatment: {
+    title: "The three possible treatments of a key in an extension block",
+    cols: 3, rows: 3, cellW: 270, cellH: 100, boxW: 236,
+    nodes: [
+      { id: "key", label: "Key in extensions.srt", lines: ["looked up by its dotted path"], col: 0, row: 1, w: 210 },
+      { id: "allow", label: "Allowlisted", lines: ["no core concept covers it", "e.g. `allowPty`"], col: 1, row: 0, kind: "success" },
+      { id: "owned", label: "OWNED", lines: ["twsrt decides this one", "e.g. `filesystem.disabled`"], col: 1, row: 1, kind: "danger" },
+      { id: "unknown", label: "Neither", lines: ["typo, or a key twsrt", "does not know yet"], col: 1, row: 2, kind: "danger" },
+      { id: "pass", label: "Copied into the srt settings", sub: "without judging its value", col: 2, row: 0, kind: "success" },
+      { id: "err1", label: "Compile error", sub: "owned by posture; set it there", col: 2, row: 1, kind: "danger" },
+      { id: "err2", label: "Compile error", sub: "not on the srt extension allowlist", col: 2, row: 2, kind: "danger" },
+    ],
+    edges: [
+      { from: "key", to: "allow", route: "vh" }, { from: "key", to: "owned" }, { from: "key", to: "unknown", route: "vh" },
+      { from: "allow", to: "pass", kind: "success" }, { from: "owned", to: "err1", kind: "danger" }, { from: "unknown", to: "err2", kind: "danger" },
     ],
   },
 };

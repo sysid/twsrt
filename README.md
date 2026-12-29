@@ -11,18 +11,18 @@
 One security policy, compiled into the native permission and sandbox configuration of every AI
 coding agent you run.
 
+**New here? Read the [wiki](https://github.com/sysid/twsrt/wiki)**: it explains the concepts and
+terms step by step. This README is for installing, configuring and looking things up.
+
 1. [Why twsrt](#why-twsrt)
-2. [Concepts](#concepts)
-3. [Quickstart](#quickstart)
-4. [Configuration](#configuration)
-5. [Credentials](#credentials)
-6. [Agents](#agents)
-7. [Per-project policy](#per-project-policy)
-8. [Verifying the policy](#verifying-the-policy)
-9. [Security gotchas](#security-gotchas)
-10. [Commands](#commands)
-11. [Migrating from 4.x](#migrating-from-4x)
-12. [Documentation](#documentation) · [Development](#development)
+2. [Quickstart](#quickstart)
+3. [Configuration](#configuration)
+4. [Agents](#agents)
+5. [Per-project policy](#per-project-policy)
+6. [Security gotchas](#security-gotchas)
+7. [Commands](#commands)
+8. [Migrating from 4.x](#migrating-from-4x)
+9. [Documentation](#documentation) · [Development](#development)
 
 ## Why twsrt
 
@@ -32,115 +32,20 @@ leaves gaps. twsrt keeps the policy once and compiles it into every agent:
 
 ![Policy fragments and config.toml are compiled by twsrt generate -w into policy.json, the srt settings file and the native config of Claude Code, Codex, Copilot CLI and Copilot in JetBrains](doc/diagrams/why.svg)
 
-## Concepts
+You write **fragments**; a **profile** selects them; twsrt compiles them into `policy.json` and
+translates that for each **target**. Every inexact translation is reported as a **finding**, and one
+that would be looser than your policy refuses the run unless you accept it.
 
-### One policy, compiled, then translated
-
-You write the policy once, vendor-neutral, in JSONC **fragments**: paths, hosts, commands,
-secrets. A **profile** selects fragments. twsrt composes them into the **compiled policy**
-(`policy.json`, the source of truth) and translates it into each **target**:
-[srt](https://github.com/anthropics/sandbox-runtime), Claude Code, Codex, Copilot CLI and Copilot
-in JetBrains.
-
-![Fragments are composed per profile into the compiled policy, written to policy.json and built into a typed model in memory, which per-target generators translate into target configs with findings](doc/diagrams/compile.svg)
-
-- `generate -w` always writes `policy.json`, plus the targets you name: `generate claude -w`
-  does not rewrite the srt settings. Use `generate -w` for all configured targets.
-- Nothing is written unless every fragment composes and every selected target renders.
-- Never hand-edit generated files: the next `generate -w` replaces the edit, and `twsrt diff`
-  reports it. Edit the fragments (`twsrt edit`).
-
-### Every compromise is made visible
-
-No target expresses every rule exactly. For each rule a target cannot translate exactly, twsrt
-reports a **finding**:
-
-| Class | Meaning | Handling |
-|---|---|---|
-| `approx` | Same direction, documented edge cases differ | reported |
-| `lossy-safe` | Emitted form is stricter, or a grant is dropped | reported |
-| `lossy-unsafe` | Emitted form is looser, including a dropped restriction | **run refused** unless accepted in `[fidelity.accept]` |
-| `unsupported` | A fixed posture the target cannot provide, or a concept outside its scope | reported (residual risk) |
-
-So every compromise is either refused or written down in `config.toml`. Per-target detail:
-[REFERENCE: Translation table](doc/REFERENCE.md#translation-table).
-
-### Flexibility via Profiles: select fragments use-case based
-
-A fragment is one slice of policy; a profile selects fragments and may extend other profiles.
-Composition only adds:
-
-```
- profile  │ base  cloud-creds  work  commands │ use
- ─────────┼─────────────────────────────────┼─────────────────────────
- default  │  ●        ●                ●     │ the global files
- work     │  ●        ●         ●      ●     │ extends default
- slim     │  ●                         ●     │ one repo, via --project
-```
-
-- No "last one wins": two fragments setting different values is a compile error, so no profile
-  silently weakens another.
-- To drop a rule, select a profile without that fragment (typically per project).
-- The global files hold one profile at a time: the last `generate -w` wins.
-
-### Agents with a native sandbox: Two enforcement layers
-
-An agent's native sandbox confines only the commands it spawns. Its built-in tools run inside the
-agent process, outside that sandbox, and depend on the agent's own permission engine:
-
-![Every tool call passes the agent permission engine; built-in tools then reach files and network directly, while the Bash tool spawns a command that the kernel sandbox checks on every access](doc/diagrams/layers.svg)
-
-| Access | Layer 1: kernel sandbox | Layer 2: agent permissions |
-|---|---|---|
-| `Bash(cat ~/.aws/credentials)` | denied | only if a `commands` rule matches the text |
-| `Read(~/.aws/credentials)` | not covered (in-process) | denied |
-| `Bash(curl evil.com)` | blocked by the proxy | only if a `commands` rule matches the text |
-| `WebFetch(evil.com)` | not covered (in-process) | domain check |
-| `Bash(git push)` vs `Bash(ls)` | cannot tell them apart | deny / ask per command |
-
-Paths, hosts and secrets are the core of the policy; command rules are a per-agent supplement.
-Rationale: [SECURITY_CONCEPT §3.1](SECURITY_CONCEPT.md#31-defense-in-depth).
-
-### Agent run inside srt: just one layer
-
-`srt -c '<agent>'` puts the whole agent process under srt's kernel sandbox, built-in tools
-included, with the srt rendering of the policy:
-
-![srt -c 'copilot --yolo' loads the srt rendering from ~/.srt-settings.json and confines the whole agent process: built-in tools and spawned commands alike reach files and network only through the kernel sandbox](doc/diagrams/srt.svg)
-
-| Access under `srt -c 'copilot --yolo'` | Kernel sandbox |
+| Concept | Wiki page |
 |---|---|
-| `Read(~/.aws/credentials)`, `cat ~/.aws/credentials` | denied |
-| `WebFetch(evil.com)`, `curl evil.com` | blocked by the proxy |
-| writes outside `filesystem.write.allow` | denied |
-| `git push` vs `ls` | cannot tell them apart |
-
-- Every file and network access of the agent and its children is checked, whatever the agent's
-  own flags (`--yolo` included) allow. Command semantics stay open.
-- The agent's own API traffic passes srt's proxy too: its API hosts need a `network.allow` entry.
-- The agent's native sandbox must be off (on macOS a sandbox cannot be applied inside another).
-  This fits Copilot flags-only (`copilot_output` without `copilot_settings`); twsrt keeps
-  Claude's sandbox on, so Claude needs `--settings '{"sandbox":{"enabled":false}}'` per session.
-
-### Prompting the user is a launch choice
-
-The generated policy decides **what** is denied and **what** asks. **Who** answers an `ask` is
-chosen per session with the agent's own flag; no generated file changes
-([ADR 0010](doc/adr/0010-no-modes-profiles-select-policy.md)):
-
-| | Fewer prompts, `ask` still asks | Nobody present, `ask` denies |
-|---|---|---|
-| Claude Code | `--permission-mode auto` | `--permission-mode dontAsk`, or `--settings '{"permissions":{"denyInsteadOfPrompting":true}}'` (keeps auto mode) |
-| Copilot CLI | `--allow-all-tools` (deny rules still win) | `-p` or `--autopilot` |
-| Codex | `-c approvals_reviewer=auto_review` | `-a never` |
-
-> **Traps.** `codex --yolo` removes the sandbox. `copilot --yolo` also drops the path and URL
-> checks. `claude --allow-dangerously-skip-permissions` skips nothing by itself; it only makes
-> that mode selectable.
-
-Keep `ask` for commands whose effect leaves the sandbox (remote systems, published history, new
-dependencies): files and hosts are kernel-enforced however a command is spelled; command rules
-match command text only (weak protection).
+| From one rule to five native configurations | [How twsrt works](https://github.com/sysid/twsrt/wiki/How-It-Works) |
+| Kernel sandbox, agent permissions, running an agent inside srt, who answers an `ask` | [Who enforces what](https://github.com/sysid/twsrt/wiki/Who-Enforces-What) |
+| `approx`, `lossy-safe`, `lossy-unsafe`, `unsupported`; refusing and accepting | [Findings](https://github.com/sysid/twsrt/wiki/Findings) |
+| Which keys twsrt owns, what an extension block may set | [Ownership and extensions](https://github.com/sysid/twsrt/wiki/Ownership-and-Extensions) |
+| Combining fragments, one policy per use case | [Profiles](https://github.com/sysid/twsrt/wiki/Profiles) |
+| Removing or masking secrets in environment variables | [Credentials](https://github.com/sysid/twsrt/wiki/Credentials) |
+| What `doctor`, `diff` and `test` prove | [Verifying the policy](https://github.com/sysid/twsrt/wiki/Verifying-the-Policy) |
+| Consequences of a change to policy, configuration or twsrt | [What happens if I change …](https://github.com/sysid/twsrt/wiki/Assessing-Changes) |
 
 ## Quickstart
 
@@ -234,43 +139,15 @@ Unconfigured targets are skipped with an `Info:` note. All keys:
 | `network.allow` / `network.deny` | Host allowlist / explicit denies: `x`, `*.x` (subdomains), `**.x` (apex and subdomains), IP, CIDR; `:port` allowed except on CIDR. `mode` (`off`/`allowlist`) is derived unless stated |
 | `network.localBinding`, `unixSockets`, `allUnixSockets` | Local binding and Unix socket grants |
 | `commands.deny` / `ask` / `allow` | Command rules for the agents; `allow` is compiled into no target |
-| `credentials.envVars.<NAME>` | `{"mode": "deny"}` removes the variable; `{"mode": "mask", "injectHosts": [...]}` replaces it with a placeholder substituted only at the inject hosts ([Credentials](#credentials)) |
-| `extensions.srt` / `extensions.claude` | Vendor-native keys without a core concept, from an allowlist; `codex` and `copilot` accept none yet ([REFERENCE](doc/REFERENCE.md#vendor-extensions)) |
+| `credentials.envVars.<NAME>` | `{"mode": "deny"}` removes the variable; `{"mode": "mask", "injectHosts": [...]}` replaces it with a placeholder substituted only at the inject hosts ([Credentials](https://github.com/sysid/twsrt/wiki/Credentials)) |
+| `extensions.srt` / `extensions.claude` | Vendor-native keys without a core concept, from an allowlist; `codex` and `copilot` accept none yet ([Extensions](https://github.com/sysid/twsrt/wiki/Ownership-and-Extensions), [allowed keys](doc/REFERENCE.md#vendor-extensions)) |
 
 JSONC comments are allowed; trailing commas and duplicate keys are not. An unknown key fails with
 the fragment and the key's JSON pointer.
 
-**Composition.** A profile's fragments merge: objects recursively, lists as a union (policy lists
-sorted), equal scalars agree. Unequal scalars fail, and so does one value in opposing lists:
-`read.allow`/`read.deny`, `write.allow`/`write.deny`, `read.deny`/`write.allow`,
-`network.allow`/`network.deny`, and any two command actions. A credential declared in several
-fragments must be declared identically. Full rules:
+How fragments combine: [Profiles](https://github.com/sysid/twsrt/wiki/Profiles#composition-only-adds); every conflict rule:
 [REFERENCE: Compiler model](doc/REFERENCE.md#compiler-model); complete examples in
 [example/](example/).
-
-## Credentials
-
-Secrets in environment variables are declared once under `credentials.envVars`. What a target
-does with them depends on the **credential features** selected for it in `config.toml`:
-
-| Feature | srt | Claude Code | Codex | Copilot CLI | Copilot JetBrains |
-|---|---|---|---|---|---|
-| `deny`: remove the variable | yes | yes | yes | yes (needs `copilot_output`) | no |
-| `mask`: placeholder, real value only at inject hosts | yes, experimental; needs `tls-terminate` | yes | no | yes, experimental (needs `copilot_settings`) | no |
-| `tls-terminate`: terminate TLS only for inject hosts | yes | approx (Claude drops the scope) | no | not selectable (Copilot scopes it itself) | no |
-| Selected when the target is absent from `[credential_features]` | `deny` | `deny` | `deny` | `deny` | none |
-
-- Listing a target replaces its default, it does not add to it: `srt = ["mask", "tls-terminate"]`
-  drops `deny`, so a variable declared `{"mode": "deny"}` would stay visible to srt
-  (`credential-visible`, refused unless accepted).
-- A masked variable on a target without `mask` is removed instead (`lossy-safe`). Where neither
-  works it stays visible: `lossy-unsafe`, refused unless you accept `credential-visible`. No other
-  path leads to the real value.
-- Every inject host must be allowed by `network.allow`.
-- `twsrt test` proves for srt that a denied variable is unset in the sandbox and a masked one
-  carries the `fake_value_` placeholder; values are never printed.
-- Limits (body read-back at inject hosts, TLS bypass of `HTTPS_PROXY`):
-  [SECURITY_CONCEPT §7.6](SECURITY_CONCEPT.md#76-credentials).
 
 ## Agents
 
@@ -326,25 +203,6 @@ srt-p()    { local p=$1 d; shift; d=$(twsrt generate claude -w -p "$p" --project
 Why it works and how to re-verify after a Claude upgrade:
 [REFERENCE](doc/REFERENCE.md#claude-per-project-launch-premise); security properties:
 [SECURITY_CONCEPT §5](SECURITY_CONCEPT.md#5-per-project-policy).
-
-## Verifying the policy
-
-![twsrt doctor checks the fragments, twsrt diff compares fragments with the files on disk, twsrt test probes whether the srt sandbox enforces the profile](doc/diagrams/verify.svg)
-
-| Command | Exit codes | Notes |
-|---|---|---|
-| `twsrt doctor` | `0` ok, `1` errors | Invalid fragments, uncompilable profiles, refused translations, stale accept entries, redundant rules, glob traps. Silence an entry with `// doctor-ignore[: reason]`. [Checks](doc/REFERENCE.md#doctor-checks) |
-| `twsrt diff [target]` | `0` clean, `1` drift or error, `2` a Claude, Codex or Copilot file missing | Unapplied fragment edits and hand edits to generated files |
-| `twsrt test` | `0` passed, `1` any `FAIL`/`INVALID`/`ERROR`, `2` setup error | Run from a plain terminal after every srt, agent or OS upgrade |
-
-`diff` and `test` check one profile: pass the `-p` you generated with.
-
-`test` renders the profile's srt settings in memory, derives one probe per srt rule (a one-byte
-read, an append-open that writes nothing, a HEAD request, a variable check) and runs it twice:
-plainly, then under `srt`. A deny passes only when the plain run succeeds and the sandboxed run
-fails, so a missing file never counts as protected. A green run proves the rules you wrote are
-enforced, not that they are the right rules, and covers srt only, not the agents' native
-sandboxes. [Sandbox probes](doc/REFERENCE.md#sandbox-probes).
 
 ## Security gotchas
 
@@ -410,6 +268,7 @@ Rollback: `uv tool install 'twsrt==4.0.*'` and keep using the old config directo
 
 | Document | Read it for |
 |---|---|
+| [Wiki](https://github.com/sysid/twsrt/wiki) | Concepts and terms, use cases, consequences of a change |
 | [doc/REFERENCE.md](doc/REFERENCE.md) | Every config key and command, the controls and how each target translates them, merge behaviour, compiler rules, doctor checks, probes |
 | [SECURITY_CONCEPT.md](SECURITY_CONCEPT.md) | Threat model, principles, risk analysis, known enforcement gaps |
 | [doc/adr/](doc/adr/) | Architecture decision records |
@@ -424,7 +283,7 @@ make install            # uv tool install -e . plus shell completion
 make install-srt        # srt at the pinned SRT_VERSION
 make srt-schema-check   # installed srt = SRT_VERSION, the srt extension key table matches it
 make reference          # regenerate the Controls and Translation table sections of doc/REFERENCE.md
-node scripts/diagrams.mjs   # re-render the README diagrams in doc/diagrams/
+node scripts/diagrams.mjs   # re-render the README and wiki diagrams in doc/diagrams/
 ```
 
 After an srt upgrade follow [REFERENCE: After an srt upgrade](doc/REFERENCE.md#after-an-srt-upgrade);

@@ -2,8 +2,8 @@
 
 Technical detail the [README](../README.md) links to: how the compiler
 works, exactly what each agent receives, how `doctor` and `test` decide, and
-how to extend twsrt. The README explains the concepts; the threat model and
-rationale are in [SECURITY_CONCEPT.md](../SECURITY_CONCEPT.md).
+how to extend twsrt. The [wiki](https://github.com/sysid/twsrt/wiki) explains
+the concepts; the threat model and rationale are in [SECURITY_CONCEPT.md](../SECURITY_CONCEPT.md).
 
 ## Contents
 
@@ -481,7 +481,7 @@ the resulting duplicate `Edit(p)`, and Codex keeps `deny`, which outranks
 **No modes.** The selected profile alone decides the output; `ask` rules are never
 dropped. How a session answers them is a launch flag
 ([ADR 0010](adr/0010-no-modes-profiles-select-policy.md),
-[README](../README.md#prompting-the-user-is-a-launch-choice)).
+[wiki](https://github.com/sysid/twsrt/wiki/Who-Enforces-What#who-answers-when-a-rule-says-ask)).
 
 **Claude file rules.** Claude Code matches file permissions on `Edit(path)`
 only, and one `Edit` rule covers every file-editing tool (Write, Edit,

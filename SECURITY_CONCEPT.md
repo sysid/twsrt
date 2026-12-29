@@ -1,8 +1,10 @@
 # Security Concept
 
 This document explains **why** twsrt is built the way it is: what it defends against, which
-principles follow, and where its protection ends. How to use it is in the [README](README.md);
-exact translations and mechanics are in [doc/REFERENCE.md](doc/REFERENCE.md).
+principles follow, and where its protection ends. The
+[wiki](https://github.com/sysid/twsrt/wiki) introduces the concepts and terms; how to use twsrt is
+in the [README](README.md); exact translations and mechanics are in
+[doc/REFERENCE.md](doc/REFERENCE.md).
 
 ## 1. Summary
 
@@ -107,7 +109,8 @@ policy. srt still cannot tell `git push` from `ls`. The agent's native sandbox m
 mode, because on macOS a Seatbelt sandbox cannot be applied inside another one
 (`sandbox_apply: Operation not permitted`). twsrt's generated configs keep the native sandbox on,
 so this mode fits Copilot in flags-only mode (`copilot_output` without `copilot_settings`); Claude
-needs a per-session override (README: Agents).
+needs a per-session override
+([wiki](https://github.com/sysid/twsrt/wiki/Who-Enforces-What#the-agent-inside-srt-one-strong-layer)).
 
 ### 3.2 One source of truth, no silent override
 
