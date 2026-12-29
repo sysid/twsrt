@@ -191,6 +191,14 @@ class TestCopilotTable:
         assert ("posture-software-checks", "unsupported", "posture") in found
         assert ("posture-fail-open", "unsupported", "posture") in found
 
+    def test_fail_open_names_the_managed_key_copilot_has(self, tmp_path: Path) -> None:
+        (message,) = [
+            f.message
+            for f in CopilotGenerator().findings(policy(), settings_config(tmp_path))
+            if f.code == "posture-fail-open"
+        ]
+        assert "failIfUnavailable" in message
+
 
 class TestJetbrainsTable:
     def test_command_rules_are_missing(self, tmp_path: Path) -> None:

@@ -240,14 +240,14 @@ CASES: tuple[Case, ...] = (
                 Value(
                     "unsupported",
                     ("posture-fail-open",),
-                    note="`failClosed` is managed scope only",
+                    note="`failIfUnavailable` is managed scope only",
                 ),
                 FLAGS_ONLY,
             ),
             copilot_jetbrains=Value(
                 "unsupported",
                 ("posture-fail-open",),
-                note="`failClosed` is managed scope only",
+                note="`failIfUnavailable` is managed scope only",
             ),
         ),
     ),

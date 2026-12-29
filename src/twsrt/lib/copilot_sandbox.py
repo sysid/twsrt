@@ -151,7 +151,7 @@ def build_policy(
         "posture-fail-open",
         Fidelity.UNSUPPORTED,
         "posture",
-        "Copilot's failClosed cannot be set from user scope",
+        "Copilot's failIfUnavailable cannot be set from user scope",
     )
     # What is writable, not what is granted: a lone `.git` grant opens nothing.
     if add_cwd or readwrite:
