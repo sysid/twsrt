@@ -21,8 +21,7 @@ terms step by step. This README is for installing, configuring and looking thing
 5. [Per-project policy](#per-project-policy)
 6. [Security gotchas](#security-gotchas)
 7. [Commands](#commands)
-8. [Migrating from 4.x](#migrating-from-4x)
-9. [Documentation](#documentation) · [Development](#development)
+8. [Documentation](#documentation) · [Development](#development)
 
 ## Why twsrt
 
@@ -116,7 +115,8 @@ copilot_jetbrains_xml = [
 > **srt reads only `~/.srt-settings.json`.** Without it, srt runs with built-in defaults and no
 > read denies. Set `srt_settings = "~/.srt-settings.json"`, or launch `srt -s <file>`.
 
-Unknown keys are load errors; a 4.x `config.toml` fails with a pointer to `twsrt migrate`.
+Unknown keys are load errors; a 4.x `config.toml` fails with a pointer to `twsrt migrate`
+([steps](doc/REFERENCE.md#migrating-from-4x)).
 Unconfigured targets are skipped with an `Info:` note. All keys:
 [REFERENCE: Configuration](doc/REFERENCE.md#configuration).
 
@@ -167,12 +167,47 @@ How fragments combine: [Profiles](https://github.com/sysid/twsrt/wiki/Profiles#c
 | Built-in tools | in-process, permission rules only | sandboxed subprocesses | in-process, checked in software | in-process, checked in software |
 | Main compromises | CIDR denies dropped (`lossy-unsafe`); relative read grants dropped | write-deny globs become full `deny`; `:port` allows widen to every port (`lossy-unsafe`) | relative path denies and `**/x` read-deny globs native (anchored at the session cwd, globs expanded per command); `/**/x` and `~/**/x` read denies and unbounded write-deny globs dropped (`lossy-unsafe`); other bounded globs expanded once; `:port` allows widen (`lossy-unsafe`); `ask` becomes a deny | as Copilot CLI, but relative and unbounded path denies dropped (`lossy-unsafe`); no URL rules, no command rules, no credential removal |
 
-| Agent | Must know |
-|---|---|
-| Claude Code | twsrt owns `permissions.deny`/`ask`, the `WebFetch(domain:…)` and `Edit(…)` allows, `permissions.blockReadsOutsideWorkingDirectories`, its `sandbox` keys and the allowlisted extension keys (removed on `-w` unless set in `extensions.claude`); hooks, plugins, model, `excludedCommands` and `autoAllowBashIfSandboxed` survive. File paths become `Read`/`Edit` permission rules, so the edit tools no longer prompt below `filesystem.write.allow` ([ADR 0002](doc/adr/0002-claude-file-rules-as-permission-rules.md)). Fixed: `sandbox.enabled: true`, `allowUnsandboxedCommands: false`, `failIfUnavailable: true`, `network.strictAllowlist: true` (a host outside `network.allow` is denied, never prompted). `filesystem.read.default: deny` becomes `blockReadsOutsideWorkingDirectories`, which sandboxed commands escape in some launch directories and setups ([translation table](doc/REFERENCE.md#translation-table)). Hosts added by hand to `sandbox.network.deniedDomains` are dropped on `-w` (warned). One session without sandbox, which also lifts that read block for commands: `claude --settings '{"sandbox":{"enabled":false}}'` |
-| Codex | twsrt owns `default_permissions`, `approval_policy = "on-request"`, `approvals_reviewer = "user"`, `allow_login_shell = false`, `features.network_proxy = true`, the `twsrt` profile and the `exclude` filters. Without the proxy Codex ignores the domain rules and allows all egress. A top-level `sandbox_mode` aborts generation, but in *any other* config layer, or `--sandbox` on the CLI, it silently disables the profile: run `codex doctor` after changing Codex config. Without `codex_rules`, `commands.deny` reaches no Codex file (`lossy-unsafe`). Restart Codex after generating |
-| Copilot CLI | Native sandbox: `copilot_settings`, plus `copilot_output` for command rules and `--secret-env-vars` (without it they are `lossy-unsafe`). Flags-only: `copilot_output` alone, run under `srt`. Never run the native sandbox under srt. Deny globs go to Copilot's `deniedPaths`, which expands them before each command (more than 100 matches make Copilot refuse every command, so twsrt expands a glob that already matches more once instead); globs in grants and write denies are expanded once or dropped (findings). twsrt owns `allowedUrls`/`deniedUrls`; URLs approved inside Copilot are removed on the next `-w` |
-| Copilot JetBrains | Close the IDE before `-w`: a running IDE's file is skipped (red warning, exit 0). List each IDE product and version in `copilot_jetbrains_xml`; new versions are not discovered |
+What twsrt owns per target, and what survives a `-w`, is in the REFERENCE:
+[Claude](doc/REFERENCE.md#claude-sandbox-key-mapping),
+[Codex](doc/REFERENCE.md#codex-translation-rules),
+[Copilot](doc/REFERENCE.md#copilot-native-sandbox). Know this before you start:
+
+**Claude Code**
+
+- Hooks, plugins, model, `excludedCommands` and `autoAllowBashIfSandboxed` survive. Hosts added by
+  hand to `sandbox.network.deniedDomains` are dropped on `-w` (warned).
+- The edit tools no longer prompt below `filesystem.write.allow`, because file paths become
+  `Read`/`Edit` permission rules
+  ([ADR 0002](doc/adr/0002-claude-file-rules-as-permission-rules.md)).
+- A host outside `network.allow` is denied, never prompted.
+- `filesystem.read.default: deny` has gaps: sandboxed commands escape it in some launch directories
+  ([translation table](doc/REFERENCE.md#translation-table)).
+- One session without sandbox, which also lifts that read block for commands:
+  `claude --settings '{"sandbox":{"enabled":false}}'`
+
+**Codex**
+
+- Run `codex doctor` after changing Codex config: `sandbox_mode` in *any other* config layer, or
+  `--sandbox` on the CLI, silently disables the twsrt profile.
+- Never switch the network proxy off: without it Codex ignores the domain rules and
+  allows all egress.
+- Set `codex_rules`, otherwise `commands.deny` reaches no Codex file (`lossy-unsafe`).
+- Restart Codex after generating.
+
+**Copilot CLI**
+
+- Native sandbox: set `copilot_settings`, plus `copilot_output` for command rules and
+  `--secret-env-vars` (without it they are `lossy-unsafe`).
+- Flags only: set `copilot_output` alone and run Copilot under `srt`. Never run the native sandbox
+  under srt.
+- A read-deny glob with more than 100 matches makes Copilot refuse every command, so twsrt expands
+  one that already matches more.
+- URLs approved inside Copilot are removed on the next `-w`.
+
+**Copilot in JetBrains**
+
+- Close the IDE before `-w`: a running IDE's file is skipped (red warning, exit 0).
+- List each IDE product and version in `copilot_jetbrains_xml`; new versions are not discovered.
 
 `copilot --add-dir` also loads that directory's `.github/skills` and `.github/agents` as trusted
 configuration; twsrt never emits it. Rule-by-rule translation:
@@ -239,36 +274,10 @@ Threat model, rationale and every known gap: [SECURITY_CONCEPT.md](SECURITY_CONC
 | `twsrt diff [target] [-p P]` | Compare the compiled policy and targets with the files on disk; compiles the fragments itself, no `generate` first |
 | `twsrt test [-p P] [--denyRead …] [--credentials] [-k TEXT] [--json]` | Probe srt for every rule of the profile |
 | `twsrt doctor [--error] [--warn] [--info] [--all]` | Lint every profile and fragment |
-| `twsrt migrate --out DIR` | Convert a 4.x configuration (`-c`) into schema 2 under `DIR` |
+| `twsrt migrate --out DIR` | Convert a 4.x configuration (`-c`) into schema 2 under `DIR` ([steps](doc/REFERENCE.md#migrating-from-4x)) |
 
 Global options before the subcommand: `-c PATH` (config file), `-v` (debug output; never secret
 values). Results go to stdout, notices to stderr. [REFERENCE: CLI](doc/REFERENCE.md#cli).
-
-## Migrating from 4.x
-
-twsrt 5 reads only schema 2. `twsrt migrate` converts a 4.x configuration once; it writes into a
-new or empty directory and never touches the old one.
-
-```bash
-twsrt -c ~/.config/twsrt/config.toml migrate --out ~/.config/twsrt5
-twsrt -c ~/.config/twsrt5/config.toml generate          # preview: findings and refusals
-```
-
-1. `migrate` writes one fragment per 4.x fragment (`policy/srt-<name>.jsonc`,
-   `policy/bash-<name>.jsonc`), a `read-default` fragment (4.x reads everything it does not
-   deny) and a `config.toml` with the same profiles and targets; the 4.x srt output becomes
-   `[targets].srt_settings`. srt keys without a core concept move into `extensions` and are
-   listed on stderr.
-2. The first `generate` names every `lossy-unsafe` translation 4.x made silently. Add the ones
-   you accept to `[fidelity.accept]`.
-3. Compare the preview with the 4.x files. Expected differences: the policy-file paths, the
-   credential `deny` defaults (a 4.x `mask` entry becomes `deny` for srt until you set
-   `srt = ["deny", "mask", "tls-terminate"]` under `[credential_features]`) and Codex
-   `shell_environment_policy.filters`.
-4. Point your launchers at the new config (`-c`), or move the directory into place.
-
-Rollback: `uv tool install 'twsrt==4.0.*'` and keep using the old config directory, which
-`migrate` never modifies.
 
 ## Documentation
 
@@ -288,7 +297,7 @@ make static-analysis    # ruff check, ruff format, ty
 make install            # uv tool install -e . plus shell completion
 make install-srt        # srt at the pinned SRT_SCHEMA_VERSION (src/twsrt/lib/extensions.py)
 make srt-schema-check   # installed srt = SRT_SCHEMA_VERSION, the srt extension key table matches it
-make reference          # regenerate the Controls and Translation table sections of doc/REFERENCE.md
+make reference          # regenerate the generated sections of doc/REFERENCE.md
 node scripts/diagrams.mjs   # re-render the README and wiki diagrams in doc/diagrams/
 ```
 

@@ -9,7 +9,7 @@ the concepts; the threat model and rationale are in [SECURITY_CONCEPT.md](../SEC
 
 | | |
 |---|---|
-| **Use twsrt** | [Configuration](#configuration) · [Credential features](#credential-features) · [Vendor extensions](#vendor-extensions) · [CLI](#cli) · [Diagnostic output](#diagnostic-output) |
+| **Use twsrt** | [Configuration](#configuration) · [Credential features](#credential-features) · [Vendor extensions](#vendor-extensions) · [CLI](#cli) · [Diagnostic output](#diagnostic-output) · [Migrating from 4.x](#migrating-from-4x) |
 | **What each target receives** | [Controls](#controls) · [Findings](#findings) · [Translation table](#translation-table) · [Rule mapping per agent](#rule-mapping-per-agent) |
 | **Per target** | [srt rendering](#srt-rendering) · [Claude sandbox key mapping](#claude-sandbox-key-mapping) · [Claude merge example](#claude-merge-example) · [Claude settings file](#claude-settings-file) · [Claude per-project launch premise](#claude-per-project-launch-premise) · [Codex translation rules](#codex-translation-rules) · [Copilot flags](#copilot-flags) · [Copilot native sandbox](#copilot-native-sandbox) |
 | **Verify** | [Doctor checks](#doctor-checks) · [Sandbox probes](#sandbox-probes) · [After an agent upgrade](#after-an-agent-upgrade) |
@@ -229,6 +229,32 @@ Debug: verdict PASS read-deny ~/.ssh control=0 sandbox=1 101ms
 ```
 
 Command stdout is still never captured or logged.
+
+## Migrating from 4.x
+
+twsrt 5 reads only schema 2. `twsrt migrate` converts a 4.x configuration once; it writes into a
+new or empty directory and never touches the old one.
+
+```bash
+twsrt -c ~/.config/twsrt/config.toml migrate --out ~/.config/twsrt5
+twsrt -c ~/.config/twsrt5/config.toml generate          # preview: findings and refusals
+```
+
+1. `migrate` writes one fragment per 4.x fragment (`policy/srt-<name>.jsonc`,
+   `policy/bash-<name>.jsonc`), a `read-default` fragment (4.x reads everything it does not
+   deny) and a `config.toml` with the same profiles and targets; the 4.x srt output becomes
+   `[targets].srt_settings`. srt keys without a core concept move into `extensions` and are
+   listed on stderr.
+2. The first `generate` names every `lossy-unsafe` translation 4.x made silently. Add the ones
+   you accept to `[fidelity.accept]`.
+3. Compare the preview with the 4.x files. Expected differences: the policy-file paths, the
+   credential `deny` defaults (a 4.x `mask` entry becomes `deny` for srt until you set
+   `srt = ["deny", "mask", "tls-terminate"]` under `[credential_features]`) and Codex
+   `shell_environment_policy.filters`.
+4. Point your launchers at the new config (`-c`), or move the directory into place.
+
+Rollback: `uv tool install 'twsrt==4.0.*'` and keep using the old config directory, which
+`migrate` never modifies.
 
 ## Controls
 
