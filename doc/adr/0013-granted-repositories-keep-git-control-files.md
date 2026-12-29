@@ -6,6 +6,9 @@
 - **Implementation:** `src/twsrt/lib/compile.py` `_protect_granted_repositories`;
   `src/twsrt/lib/fidelity.py` `posture-nested-git-hooks`, emitted by `claude.py`, `srt.py`,
   `codex.py` and `copilot_sandbox.py`
+- **Amended:** 2026-12-29: Codex 0.178.0 and later protects the `.git` of a writable root inside
+  another one (blocked with 0.180.0, writable with 0.172.0). The statements below about such
+  roots hold for older versions
 - **Related:** ADR 0001 (implied write denies), ADR 0008 (policy files write-denied);
   control `posture.persistence-paths` ([REFERENCE: Controls](../REFERENCE.md#controls));
   `SECURITY_CONCEPT.md` §3.4, §7.4, §7.7
@@ -116,6 +119,6 @@ the grant, and the rest of `.git` stays writable, so commits keep working.
 | Deny `P/**/.git/hooks` as a glob to cover repositories below a grant | Copilot ignores globs in `readonlyPaths`: `lossy-unsafe`, so every run with a directory grant would be refused; srt drops write globs on Linux |
 | Enumerate repositories below each grant | A walk of `~/dev` per compile; ADR 0009 already rejected repository enumeration |
 | Per-generator rule (Claude and Copilot only) | Two places, and the rule would not be visible in `policy.json` |
-| Also deny the `core.hooksPath` directory | twsrt cannot read a repository's git config portably; the catalog has not probed it |
+| Also deny the `core.hooksPath` directory | twsrt cannot read a repository's git config portably; not probed |
 | Also deny `P/.git/modules` | It holds each submodule's objects and refs too: `git submodule update` would fail. Documented in the finding instead |
 | Also deny `P/.git/commondir`, a worktree's `.git` file, and `P/config`, `P/hooks` of a bare repository | Each entry closes one redirection while `core.hooksPath` keeps the class open, and bare detection is a heuristic. Documented in the finding instead |

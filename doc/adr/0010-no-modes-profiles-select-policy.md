@@ -175,7 +175,7 @@ absent versus `[]`.
 | `--setting-sources project,local` sessions do not use the user file, so preferences changed in them may not persist | Change preferences in a plain `claude` session; every launch recompiles from the global file |
 | `./.twsrt/` appears in each launch directory | Self-ignoring (`.gitignore` `*`) |
 | A hand-written `excludedCommands` still opens the sandbox | Unchanged; not part of the policy. Candidate `doctor` check |
-| A sandbox that cannot start: Claude runs commands unsandboxed (`failIfUnavailable` unset) | Unchanged; candidate follow-up, would break launches on unsupported hosts |
+| A sandbox that cannot start: Claude runs commands unsandboxed (`failIfUnavailable` unset) | Fixed later: twsrt always writes `failIfUnavailable: true` |
 
 **Migration**
 

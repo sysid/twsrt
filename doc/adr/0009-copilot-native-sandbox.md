@@ -10,8 +10,7 @@
   (translations reported as findings; JetBrains command rules are `lossy-unsafe`); in place
   2026-11-30 (CLI: native deny globs and cwd-relative paths, design FR-043–FR-046)
 - **Related:** ADR 0001 (`denyRead` ⇒ `denyWrite`), ADR 0004 (per-project policy), ADR 0008
-  (policy files write-denied); research `thoughts/research/2026-11-23-copilot-native-sandbox-cli-intellij.md`
-  (probe evidence, §7.3–7.4)
+  (policy files write-denied)
 
 ## Context
 
@@ -75,7 +74,7 @@ dev-tool grants, and `deniedUrls` blocks the web-fetch tool.
    `allowMachLookup`, `enableWeakerNetworkIsolation`, `ignoreViolations` (`allowPty` never
    reaches the generators: the canonical compile drops it).
    No repository enumeration to approximate them.
-   Amended 2026-11-30 for the CLI, from catalog verification runs on Copilot 1.0.117 (macOS):
+   Amended 2026-11-30 for the CLI, from verification runs on Copilot 1.0.117 (macOS):
    relative and prefixed deny globs and cwd-relative literals are now translated (rows above).
    Still not translated: deny globs with no literal below `/` or `~` (`/**/x`, `~/**/x`),
    because more than 100 matches (unreadable directories count) make Copilot refuse every

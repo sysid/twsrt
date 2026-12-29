@@ -4,7 +4,7 @@
 - **Date:** 2026-10-03
 - **Deciders:** Tom
 - **Implementation:** `src/twsrt/bin/cli.py` `generate --project`, `_stage_project_claude`;
-  `src/twsrt/lib/sources.py` `compile_sources(extra_deny_write=…)`
+  `src/twsrt/lib/compile.py` `compile_policy` (since ADR 0012; before, `sources.py`)
 - **Amended by:** ADR 0010 (outputs in `./.twsrt/<profile>/`, no modes; `--settings` files are not
   watched, so decision 4 protects later launches); 2026-11-29 (ADR 0012): `./.twsrt/<profile>/`
   holds `policy.json` (the compiled policy) instead of `bash-rules.json`, plus the srt rendering
@@ -81,7 +81,7 @@ a project file can add rules and never remove one:
 | The repo's own `.claude/settings*.json` still loads (`project,local`) | a trusted repo can add rules or override sandbox scalars | same exposure as a plain `claude` launch |
 | A plain `claude` session in the same repo lacks the `.twsrt` deny | it could rewrite `.twsrt/` while a project session runs | a global `denyRead` of `**/.twsrt` now implies `denyWrite` (ADR 0001) |
 | Running from a subdirectory creates a second `.twsrt/` there | stray directory, no security impact | launch from the project root |
-| Relative `sandbox.filesystem` entries in the project file would anchor at `.twsrt/` (settings-file root) | `allowWrite .` would grant `.twsrt/`, not the project | ADR 0002: all file rules move to `Edit`/`Read` permission rules, which anchor at the launch cwd (implementation pending) |
+| Relative `sandbox.filesystem` entries in the project file would anchor at `.twsrt/` (settings-file root) | `allowWrite .` would grant `.twsrt/`, not the project | ADR 0002: all file rules move to `Edit`/`Read` permission rules, which anchor at the launch cwd (implemented) |
 
 **Verification**
 

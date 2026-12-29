@@ -1,13 +1,14 @@
 # ADR 0007: Sandbox probes are derived from the settings and judged differentially
 
 - **Status:** Accepted (records the existing `twsrt test` design, extended 2026-10-03,
-  amended 2026-10-09: proxy-witnessed wildcard domains)
+  amended 2026-10-09: proxy-witnessed wildcard domains; since ADR 0012 the settings are rendered
+  in memory instead of read from disk)
 - **Date:** 2026-10-03
 - **Deciders:** Tom
 - **Implementation:** `src/twsrt/lib/probe.py` (`derive_probes`, `run_probe`, `judge`);
   `src/twsrt/bin/cli.py` `test_command`
 - **Related:** `doc/REFERENCE.md` → "Sandbox probes"; ADR 0006 (the canonical document is what gets
-  probed); bkmr 3686 (symlinked denies), 3743 (absolute and root-anchored deny globs)
+  probed)
 
 ## Context
 
@@ -82,7 +83,7 @@ runs of the same command.
   (loud), but a blocked wildcard allow would read as `PASS`. It also proves one subdomain level; `*.x` matching deeper
   levels rests on srt's suffix match.
 - A glob is witnessed at one location; that root-anchoring covers every writable tree rests on srt's
-  regex semantics (bkmr 3743), not on a probe per root.
+  regex semantics, not on a probe per root.
 - **Cleanup gap:** cleanup runs after each run and on timeout, not on Ctrl-C or a crash. An
   interruption between the control run and its cleanup leaves `.twsrt-probe-<pid>` in the probed
   directory; `kill -9` can also leave `.twsrt-test-*` directories.

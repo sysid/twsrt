@@ -6,8 +6,8 @@
 - **Implementation:** `src/twsrt/lib/schema.py` (`credentials.envVars`), `compile.py` (merge and
   inject-host checks), `capabilities.py` (matrix), generators `srt.py`, `claude.py`, `codex.py`,
   `copilot.py`, `copilot_jetbrains.py`; `src/twsrt/lib/probe.py` (credential probes)
-- **Related:** design `thoughts/designs/2026-11-29-vendor-neutral-core.md` MD11–MD15, FR-080–FR-162;
-  `doc/REFERENCE.md` → "Credential features"; `SECURITY_CONCEPT.md` → "Credentials"; ADR 0012
+- **Related:** `doc/REFERENCE.md` → "Credential features"; `SECURITY_CONCEPT.md` → "Credentials";
+  ADR 0012
 
 ## Context
 
@@ -16,8 +16,8 @@ differ widely: srt and Claude can remove a variable or replace it with a placeho
 TLS-terminating proxy substitutes at named hosts; Copilot CLI removes variables with a flag and
 masks them natively; Codex can only exclude variables from shell environments; JetBrains can do
 neither. Masking also depends on vendor maturity that changes faster than policy intent: Claude
-≤ 2.1.332 drops the termination scope, and srt and Copilot substitution is not yet proven on the
-corporate network.
+≤ 2.1.332 drops the termination scope, and srt and Copilot substitution is not yet proven
+end to end.
 
 ## Decision
 
@@ -53,7 +53,7 @@ corporate network.
 | Features per credential in fragments | Mixes vendor maturity into policy intent; every fragment changes when a vendor ships a fix |
 | srt's list form (`[{name, mode}]`) as the schema | Needs dedup-by-name rules; Copilot's native form is keyed |
 | Hand-written `excludeDomains` | Drifts from the allowlist; a new allowed host would be terminated silently |
-| Masking through Claude's own engine today | Claude ≤ 2.1.332 terminates every host (P1); `deny` only until upstream fixes the scope |
+| Masking through Claude's own engine today | Claude ≤ 2.1.332 terminates every host (P1); `deny` stays the default. Amended 2026-12-29: `mask` is selectable, and Claude Code 2.1.358 honors the scope |
 
 ## Consequences
 

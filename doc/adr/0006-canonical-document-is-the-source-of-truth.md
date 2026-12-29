@@ -74,7 +74,7 @@ Rules that follow from it:
 
 - `generate <any agent> -w` rewrites `~/.srt-settings.json`; users must know this (README).
 - Equivalence between targets is only as good as each translation; target-specific semantics
-  (e.g. Claude's relative-path anchoring, bkmr 3742) can make a faithful-looking translation behave
+  (e.g. Claude's relative-path anchoring) can make a faithful-looking translation behave
   differently. That gap is what probe parity (open, ADR 0002/0005) is meant to measure.
 - One profile is in force globally at a time; per-project policy needed a separate output location
   (ADR 0004).

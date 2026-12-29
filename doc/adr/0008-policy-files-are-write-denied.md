@@ -5,6 +5,8 @@
 - **Deciders:** Tom
 - **Implementation:** `src/twsrt/lib/config.py` `_policy_files`, `_tilde`;
   `src/twsrt/lib/sources.py` `compile_sources`
+- **Amended by:** ADR 0012 (schema 2: `policy_output` and `srt_settings` instead of the
+  `[sources.<kind>]` outputs); ADR 0009 (Copilot's own settings files are read-only)
 - **Related:** ADR 0001 (`denyRead` ⇒ `denyWrite`), ADR 0004 (per-project policy, `.twsrt`
   protection); `SECURITY_CONCEPT.md` §3.4, §7.4
 

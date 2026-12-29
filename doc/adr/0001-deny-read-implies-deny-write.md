@@ -3,8 +3,9 @@
 - **Status:** Accepted
 - **Date:** 2026-10-03
 - **Deciders:** Tom
-- **Implementation:** `src/twsrt/lib/sources.py` `_imply_write_denies`
-- **Related:** `SECURITY_CONCEPT.md` → "`denyRead` is not a write deny"; bkmr memories 3741, 3671
+- **Implementation:** `src/twsrt/lib/compile.py` `_imply_write_denies` (since ADR 0012; before,
+  `sources.py`), tested in `tests/lib/test_compile.py`
+- **Related:** `SECURITY_CONCEPT.md` → §7.5
 
 ## Context
 
@@ -109,7 +110,7 @@ This would make the allowlist alone sufficient. It fails for three reasons:
 2. **"Under" is undecidable at compile time.**
    - Relative entries anchor at the **launch cwd**, known only at runtime.
    - Glob-versus-glob coverage (`**/.env` vs `~/dev`) cannot be decided reliably.
-   - Symlinks: srt keeps unresolved paths while Seatbelt matches real paths (bkmr 3686).
+   - Symlinks: srt keeps unresolved paths while Seatbelt matches real paths.
 3. **twsrt does not see the effective allowlist.** srt adds its own write paths (`/tmp/claude`,
    `~/.npm/_logs`, …); Claude Code adds its working directories, `~/.claude`, `/tmp/claude`.
    A read-denied path under one of those is writable although no fragment write-allows it.
@@ -155,7 +156,7 @@ contradiction is a loud compile error rather than a silent hole.
 | Limit | Impact |
 |---|---|
 | Implicit in the fragments | The rule must be known; documented here, in `SECURITY_CONCEPT.md` and `doc/REFERENCE.md` |
-| Profile size | ~144 B per path (bkmr 3671); negligible at ~6 % of ARG_MAX |
+| Profile size | ~144 B per path; negligible at ~6 % of ARG_MAX |
 | Linux | srt drops every write glob, including `denyWrite`; glob entries (`**/.env`) get no write protection there — same as before, macOS unaffected |
 | Symlinked paths | The implied write deny inherits the read deny's symlink no-op; the real path must be listed |
 | Exact-string conflict check | `denyRead ~/logs` + `allowWrite /Users/me/logs` is not flagged; still safe, because the implied write deny wins over the allow |
@@ -170,6 +171,6 @@ contradiction is a loud compile error rather than a silent hole.
 
 | Layer | Evidence |
 |---|---|
-| Unit tests | `tests/lib/test_compilation.py::test_every_read_deny_is_also_compiled_as_a_write_deny`, `::test_read_deny_on_a_write_allowed_path_is_a_conflict`; `tests/lib/test_claude.py::test_read_and_write_deny_on_one_path_emit_each_rule_once`; `tests/lib/test_doctor.py::test_write_only_path_surfaces_as_a_compile_error` |
+| Unit tests | `tests/lib/test_compile.py::test_every_read_deny_is_also_compiled_as_a_write_deny`, `::test_read_deny_on_a_write_allowed_path_is_a_conflict`; `tests/lib/test_claude.py::test_read_and_write_deny_on_one_path_emit_each_rule_once`; `tests/lib/test_doctor.py::test_write_only_path_surfaces_as_a_compile_error` |
 | Runtime (srt) | `twsrt test`: one `write-deny` probe per `denyRead` path; expect `PASS` |
 | Runtime (Claude) | not probed by `twsrt test`; covered once probe parity (`test --direct` / `--compare`) exists |

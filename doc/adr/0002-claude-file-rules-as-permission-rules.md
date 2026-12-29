@@ -1,13 +1,11 @@
 # ADR 0002: Claude Code — all filesystem rules travel as `Read`/`Edit` permission rules
 
-- **Status:** Accepted and implemented in code (2026-10-03); live verification pending (plan
-  `thoughts/plans/2026-10-03-adr0002-claude-allow-edit-rules.md`, step 6)
+- **Status:** Accepted and implemented in code (2026-10-03); live verification pending
 - **Date:** 2026-10-03
 - **Deciders:** Tom
 - **Implementation:** `src/twsrt/lib/claude.py` `ClaudeGenerator.generate`, `selective_merge`
 - **Amended by:** ADR 0010 (no yolo/full modes, sandbox always on)
-- **Related:** ADR 0001 (`denyRead` ⇒ `denyWrite`), ADR 0006 (translations never widen);
-  bkmr memories 3742 (anchoring), 3671 (folding, ARG_MAX); vimwiki `help/srt.md` → Claude Code
+- **Related:** ADR 0001 (`denyRead` ⇒ `denyWrite`), ADR 0006 (translations never widen)
 
 ## Context
 
@@ -41,7 +39,7 @@ Only route A anchors relative entries the way srt does.
 | `allowWrite P` | `sandbox.filesystem.allowWrite: [P]` | **B** |
 
 The deny lists were already kept empty in `sandbox.filesystem` (emitting both routes once pushed the
-Seatbelt profile past ARG_MAX, bkmr 3671). `allowWrite` was the one rule left on route B, chosen
+Seatbelt profile past ARG_MAX). `allowWrite` was the one rule left on route B, chosen
 because an `Edit` **allow** rule also auto-approves Claude's edit tools.
 
 ### The defect this exposed
@@ -145,8 +143,8 @@ widening outweigh the lost prompt. Denies still win in both gates.
   `CLAUDE_CODE_EVAL_CONFINED` is set (`h ? [] : FE(…)`). Grants are additionally dropped for
   untrusted tiers (`projectSettings`, `localSettings`) when they lie under a read-denied path;
   twsrt writes `userSettings` / `flagSettings`, so its grants fold normally.
-- Claude-side enforcement is still unmeasured; probe parity (ADR 0005, open) would compare srt and
-  Claude verdicts rule by rule.
+- Claude-side enforcement is still unmeasured; probe parity (open; ADR 0005 was reserved for it and
+  never written) would compare srt and Claude verdicts rule by rule.
 
 ## Verification plan
 

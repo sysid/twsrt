@@ -7,8 +7,8 @@
 - **Implementation:** `src/twsrt/lib/config.py`, `schema.py`, `compile.py`, `policy.py`,
   `fidelity.py`, `capabilities.py`, `extensions.py`; generators `srt.py`, `claude.py`,
   `codex.py`, `copilot.py`, `copilot_jetbrains.py`; `src/twsrt/bin/cli.py` `generate`
-- **Related:** design `thoughts/designs/2026-11-29-vendor-neutral-core.md` (MD1–MD17);
-  `doc/REFERENCE.md` → "Compiler model", "Translation table", "Findings"; ADR 0011 (credentials)
+- **Related:** `doc/REFERENCE.md` → "Compiler model", "Translation table", "Findings";
+  ADR 0011 (credentials)
 
 ## Context
 
