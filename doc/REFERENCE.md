@@ -7,31 +7,13 @@ the concepts; the threat model and rationale are in [SECURITY_CONCEPT.md](../SEC
 
 ## Contents
 
-- [Configuration](#configuration)
-- [CLI](#cli)
-- [Compiler model](#compiler-model)
-- [Controls](#controls)
-- [Translation table](#translation-table)
-- [Findings](#findings)
-- [Credential features](#credential-features)
-- [Vendor extensions](#vendor-extensions)
-- [srt rendering](#srt-rendering)
-- [Rule mapping per agent](#rule-mapping-per-agent)
-- [Claude sandbox key mapping](#claude-sandbox-key-mapping)
-- [Claude merge example](#claude-merge-example)
-- [Claude settings file](#claude-settings-file)
-- [Claude per-project launch premise](#claude-per-project-launch-premise)
-- [Codex translation rules](#codex-translation-rules)
-- [Copilot flags](#copilot-flags)
-- [Copilot native sandbox](#copilot-native-sandbox)
-- [Doctor checks](#doctor-checks)
-- [Sandbox probes](#sandbox-probes)
-- [Diagnostic output](#diagnostic-output)
-- [Invariants](#invariants)
-- [Extending twsrt](#extending-twsrt)
-- [After an agent upgrade](#after-an-agent-upgrade)
-- [Adopting a vendor release](#adopting-a-vendor-release)
-- [Scope and roadmap](#scope-and-roadmap)
+| | |
+|---|---|
+| **Use twsrt** | [Configuration](#configuration) · [Credential features](#credential-features) · [Vendor extensions](#vendor-extensions) · [CLI](#cli) · [Diagnostic output](#diagnostic-output) |
+| **What each target receives** | [Controls](#controls) · [Findings](#findings) · [Translation table](#translation-table) · [Rule mapping per agent](#rule-mapping-per-agent) |
+| **Per target** | [srt rendering](#srt-rendering) · [Claude sandbox key mapping](#claude-sandbox-key-mapping) · [Claude merge example](#claude-merge-example) · [Claude settings file](#claude-settings-file) · [Claude per-project launch premise](#claude-per-project-launch-premise) · [Codex translation rules](#codex-translation-rules) · [Copilot flags](#copilot-flags) · [Copilot native sandbox](#copilot-native-sandbox) |
+| **Verify** | [Doctor checks](#doctor-checks) · [Sandbox probes](#sandbox-probes) · [After an agent upgrade](#after-an-agent-upgrade) |
+| **Maintain twsrt** | [Compiler model](#compiler-model) · [Invariants](#invariants) · [Extending twsrt](#extending-twsrt) · [Adopting a vendor release](#adopting-a-vendor-release) |
 
 ## Configuration
 
@@ -85,6 +67,66 @@ Paths are absolute, `~/`-prefixed or relative to the launch directory. `$`, a le
 a bare `~` and `..` are rejected. An unknown key fails with the fragment path and the key's
 JSON pointer.
 
+## Credential features
+
+| Feature | srt | Claude Code | Codex | Copilot CLI | Copilot JetBrains |
+|---|---|---|---|---|---|
+| `deny` (remove the variable) | yes | yes | yes | yes (needs `copilot_output`) | no |
+| `mask` (placeholder, substituted at inject hosts) | yes, experimental; requires `tls-terminate` | yes | no | yes (needs `copilot_settings`), experimental | no |
+| `tls-terminate` (termination scoped to inject hosts) | yes | approx (Claude Code ≤ 2.1.332 drops `excludeDomains`, 2.1.358 honors it) | no | native, nothing to emit | no |
+| Selected when the target is absent from `[credential_features]` | `deny` | `deny` | `deny` | `deny` | none |
+
+Listing a target replaces its default, it does not add to it: `srt = ["mask", "tls-terminate"]`
+drops `deny`, so a variable declared `{"mode": "deny"}` would stay visible to srt: a
+`lossy-unsafe` `credential-visible` finding, refused unless accepted. Include `deny` in every
+list that should still remove variables.
+
+Selecting an unsupported feature, an unknown name, `tls-terminate` without `mask`, srt `mask`
+without `tls-terminate` (srt 0.0.83 refuses masked variables without `network.tlsTerminate`), or
+Copilot `mask` without `copilot_settings` is a load error. An experimental cell works and adds
+an `approx` `credential-injection-unproven` finding.
+
+| Target | `deny` | `mask` |
+|---|---|---|
+| srt | `credentials.envVars: [{name, mode: "deny"}]`, sorted by name | `{name, mode: "mask", injectHosts}` and `network.tlsTerminate.excludeDomains` listing every allowed host overlapping no inject host; the terminated hosts are named in a finding. CA settings from `extensions.srt` are merged in |
+| Claude Code | `sandbox.credentials.envVars` entries, owned and removed when empty | as srt, with `sandbox.network.tlsTerminate` under `tls-terminate` |
+| Codex | `shell_environment_policy.filters."<NAME>" = "exclude"`; twsrt owns the set of `"exclude"` filters, keeps `"include"` filters and every other key, warns about dropped ones; legacy `exclude`/`include_only` keys fail generation | — |
+| Copilot CLI | one `--secret-env-vars=A,B` flag, sorted | `sandbox.credentials.envVars.<NAME>.injectHosts`; hand-set entries the policy does not mask are dropped with a warning |
+| Copilot JetBrains | — (`lossy-unsafe` per variable) | — |
+
+A mask entry where `mask` is not active becomes `deny` (`lossy-safe`); where `deny` is not
+active either it stays visible (`lossy-unsafe`). A masked secret never reaches a target as its
+real value through a fallback. Decision record: [ADR 0011](adr/0011-credentials.md).
+
+## Vendor extensions
+
+`extensions.<vendor>` carries native keys without a core concept, as dotted paths from the
+vendor's root configuration file. Each vendor accepts only its allowlist; a key a generator
+owns or fixes fails, naming the owning concept. Allowlisted keys are owned by their target:
+written when present, removed by `-w` when absent, reported by `diff`. Keys meant to stay
+hand-managed (Claude `sandbox.excludedCommands`, `sandbox.autoAllowBashIfSandboxed`) are on no
+allowlist.
+
+| Vendor | Allowlisted keys |
+|---|---|
+| `srt` | the keys of srt's schema that twsrt does not own, below |
+| `claude` | `sandbox.network.allowMachLookup`, `sandbox.network.httpProxyPort`, `sandbox.network.socksProxyPort`, `sandbox.enableWeakerNetworkIsolation`, `sandbox.enableWeakerNestedSandbox`, `sandbox.ignoreViolations` |
+| `codex` | none yet |
+| `copilot` | none yet |
+
+For srt, the schema is the one of `SRT_SCHEMA_VERSION` (`src/twsrt/lib/extensions.py`;
+`make srt-schema-check` compares it with the installed srt):
+
+- **Allowed**, for example: `allowPty`, `ignoreViolations`, `enableWeakerNetworkIsolation`,
+  `network.allowMachLookup`, `network.httpProxyPort`, and `filesystem.allowRead`, which adds to
+  `read.allow`.
+- **Refused as posture:** `enabled`, `default`, `filesystem.default`, `filesystem.disabled` and
+  `network.default`.
+- **Refused as network grants:** `network.allowRead` and `network.allowWrite`, which name hosts.
+- **Conditional:** `network.tlsTerminate.caCertPath`, `caKeyPath` and `extraCaCertPaths` are
+  emitted only while twsrt renders termination, otherwise `extension-skipped`: a `tlsTerminate`
+  object alone would terminate every host.
+
 ## CLI
 
 Global options go before the subcommand: `-c/--config PATH`, `-v/--verbose`,
@@ -126,92 +168,67 @@ is written. Each refused rule is listed (with `-w` below its target's summary li
 
 Why the launch line works: [Claude per-project launch premise](#claude-per-project-launch-premise).
 
-## Compiler model
+## Diagnostic output
+
+Generated JSON, TOML, rules, and Copilot flags stay unstyled on stdout so
+they can be piped. stdout carries a command's result; narration about side
+effects goes to stderr, so `generate -w` leaves stdout capturable
+(`--project -w` prints only the `.twsrt/<profile>` directory there). Generators return
+warnings as data and never write to the terminal; the CLI owns severity,
+stream and color.
+
+Every stderr notice starts with its severity, so color is never the only
+signal: `Error:` means the command failed (non-zero exit), `Warning:` means
+it succeeded but something looks wrong, `Info:` means nothing is wrong.
+Optional items that are not configured (a target without its `[targets]` key) are `Info:`,
+never `Error:`. Translation findings are printed by `generate` as their own block on stderr,
+grouped by target ([Findings](#findings)); refused ones are followed by one `Error:` and the
+`[fidelity.accept]` block that would accept them.
+
+| Color | Used for |
+|---|---|
+| red, bold | `Error:`, an urgent `Warning:` (a skipped JetBrains file), `doctor` errors |
+| yellow | other warnings, drift |
+| green | done and clean: `Wrote …`, a clean diff, passing counts, a `+` diff entry |
+| red | failing counts, a `-` diff entry |
+| cyan | `Info:`, `Would write …`, headers; dim for `--verbose` |
+
+Colors are enabled only on an interactive terminal; `NO_COLOR` (even empty)
+disables ANSI output. Long lines are never broken, so piped output stays
+one entry per line. `diff` reports per target, naming each drifted file,
+with the `+`/`-` legend printed once:
 
 ```
- config.toml ──► load + validate ──► resolve profile ──► parse + validate JSONC ──► compose
-                                                                                     │
- derive network mode ◄── granted-repo denies ◄── policy-file denies ◄── implied denies ◄┘
-                  │
-                  ▼
-   compiled policy (policy.json) ──► Policy model ──► generators ──► target files + findings
-                                                          │
-                                       credential features, [fidelity.accept]
+policy: no drift
+claude: 2 missing, 1 extra  /Users/x/.claude/settings.json
+  + Bash(terraform)
+  + Bash(terraform *)
+  - Bash(docker run:*)
+
++ missing from target   - in target, not in the policy
 ```
 
-| Concept | Responsibility |
-|---|---|
-| Fragment | A named `.jsonc` object of the common schema holding one reusable policy slice. Fragments never reference each other |
-| Profile | Selects ordered fragment names; may extend other profiles |
-| Compiled policy | The composed fragments plus compile-time additions, key-sorted strict JSON in the fragment schema (`compile.CompiledPolicy`) |
-| Policy model | Frozen, typed dataclasses (`policy.Policy`): every path and host parsed once; the only contract between compilation and generators |
-| Target | A generator turning the policy model into native files and findings |
+`--verbose` goes before the subcommand and reports lifecycle facts only:
+selected profile, agent names, counts, target paths, caught exception
+tracebacks. It never prints policy contents, rule patterns, domains,
+environment values, or credentials. `test` is the exception: with `-v` it
+traces the whole run on stderr so a verdict can be reproduced by hand. In
+order: the compiled profile, the resolved `srt` binary and where its version came from, the
+preflight, the scratch directory, every derivation decision (which file
+inside a deny directory is probed, symlink detection, why a rule is
+skipped), the keyword filter, and per probe the control and sandboxed
+command as copyable `exec:` lines, each followed by `exit=<code> in <ms>ms`
+with the stderr tail, artifact cleanup, and the verdict with its reason:
 
-### Phases
+```
+Debug: exec: sh -c 'head -c 1 -- /Users/x/.ssh/config'
+Debug: exit=0 in 12ms
+Debug: exec: srt -s /tmp/twsrt-test-settings-x/srt-settings.json -c 'head -c 1 -- /Users/x/.ssh/config'
+Debug: exit=1 in 88ms stderr: head: /Users/x/.ssh/config: Operation not permitted
+Debug: verdict PASS read-deny ~/.ssh control=0 sandbox=1 101ms
+```
 
-| Phase | Input | Fails on |
-|---|---|---|
-| Configuration loading | `config.toml` | Unknown or removed keys, schema 1, unknown fragments or parents, inheritance cycles, colliding profile directory names, a fragment path not ending in `.jsonc`, shared output paths, unsupported credential features |
-| Profile resolution | Profile name (`default_profile` unless `-p`) | Unknown profile; a profile selecting no fragment |
-| JSONC parsing and validation | Selected `.jsonc` files | JSONC syntax; unknown keys, wrong types, invalid paths or hosts, extension keys off the allowlist or owned by twsrt (each naming fragment and JSON pointer) |
-| Composition | Parsed objects | Unequal scalars, incompatible types, a value in opposing lists, a credential declared differently |
-| Compile-time rules | Composed document | No `filesystem.read.default`; `network.mode` contradicting the allow list; an inject host no allow entry covers |
-| Translation | Policy model | A rendering conflict in a target file; an unaccepted `lossy-unsafe` finding |
-| Write | Staged files | Nothing is written until every target rendered; each file is replaced atomically |
-
-### Profile resolution
-
-- Parents resolve before children; diamond inheritance and repeated
-  fragment names are deduplicated by first occurrence.
-- Inheritance is selection reuse, not override precedence: a child adds
-  fragments but cannot change a value a parent set; that is a compile error, so no profile
-  silently weakens another. Model intentional variants as separate profiles sharing a
-  non-conflicting base.
-
-### JSONC and composition
-
-twsrt parses JSONC itself (no parser dependency): `//` and `/* … */`
-comments, source locations preserved for errors, everything else strict JSON.
-The selected documents form a structural union:
-
-| Values at the same path | Result |
-|---|---|
-| Objects | Merge recursively |
-| Arrays | Deduplicated union. The policy lists (`filesystem.*.*`, `network.allow`/`deny`/`unixSockets`, `commands.*`, inject hosts) are sorted, so output is independent of fragment order; extension arrays keep first-seen order, because a vendor list may be a sequence |
-| Equal scalars | Keep the value |
-| Unequal scalars, different JSON types | Fail with profile, JSON pointer and both fragment paths |
-
-The same value in `read.allow`/`read.deny`, `write.allow`/`write.deny`, `read.deny`/`write.allow`,
-`network.allow`/`network.deny` or two command actions fails, naming both fragments. A credential
-declared in several fragments must be declared identically. There is no "safer value wins"
-heuristic: it could conceal an authoring error.
-
-**Write denies are implied.** After composition every `read.deny` path is added to
-`write.deny`, plus the absolute path of `./.twsrt` under `--project`, plus the policy files:
-`config.toml`, every fragment path, `policy_output` and `srt_settings`
-(`AppConfig.policy_files`), absolute (`~/…` under the home directory) and, behind a symlink,
-also as the real path. Why: [ADR 0001](adr/0001-deny-read-implies-deny-write.md),
-[ADR 0008](adr/0008-policy-files-are-write-denied.md).
-
-**Granted repositories keep their git control files.** For every absolute or `~` literal
-`write.allow` entry `P`, also spelled `P/**`, `P/.git/config` and `P/.git/hooks` are added to
-`write.deny` if they exist at generate time and are not granted themselves, by either spelling;
-behind a symlink also as the real path. A grant twsrt cannot look into, or whose real path is no
-literal rule, fails compilation. The agents protect them only in the session's repository (srt
-and Claude Code also below the launch directory); a hook planted in a granted repository outside
-it runs unsandboxed at the user's next `git` command there. Repositories below a grant stay open
-in every target, Codex included, and below the launch directory in Copilot and Codex:
-`posture-nested-git-hooks`. Why: [ADR 0013](adr/0013-granted-repositories-keep-git-control-files.md).
-
-**Network mode is explicit.** The compiled policy always states `network.mode`, so no generator
-infers "no network" from an empty list, whose meaning differs per vendor.
-
-### The compiled policy feeds every target
-
-Generators consume the policy model built from the compiled document in memory, never the
-fragments and never a file on disk. `-w` rewrites `policy_output` on every run, whichever target
-is named (`--project` writes `./.twsrt/P/policy.json` instead)
-([ADR 0012](adr/0012-compiled-policy-is-the-source-of-truth.md)).
+Command stdout is still never captured or logged.
 
 ## Controls
 
@@ -249,6 +266,74 @@ theatre, **P1** closes a known leak, **P2** completeness and usability. Objectiv
 | `commands.allow` | P2 | O6 | tunable | — |
 | `credentials.envVars` | P0 | O1 | tunable | deny |
 <!-- end generated -->
+
+## Findings
+
+A finding carries a target, a class, a code, the affected rule and a message. Classes:
+
+| Class | Meaning | Handling |
+|---|---|---|
+| `approx` | Same direction, documented edge cases differ | reported |
+| `lossy-safe` | Emitted form is stricter, or a grant is dropped | reported |
+| `lossy-unsafe` | Emitted form is looser, including a dropped restriction | refused unless an entry in `[fidelity.accept]` matches |
+| `unsupported` | A fixed posture the target cannot provide, or a concept outside its scope | reported, never refuses |
+
+Accept entries are `"code:rule"` (one rule) or `"code:*"` (every rule of that code), per
+target. `doctor` reports an entry that matches no finding in any profile (`stale-accept`).
+
+<!-- generated: findings -->
+| Code | Class | Targets | Meaning |
+|---|---|---|---|
+| `read-default-grants-only` | `lossy-safe` | Copilot CLI, Copilot JetBrains | read.default allow: the target reads only its default grants |
+| `read-default-roots` | `approx` | srt | read.default deny emulated by denying `~` and reopening the launch directory |
+| `read-default-workdir` | `approx` | Claude Code | read.default deny emulated by blocking reads outside working directories |
+| `path-glob-snapshot` | `approx` | Codex, Copilot CLI, Copilot JetBrains | a bounded glob was expanded to the paths existing now |
+| `path-glob-dropped` | `lossy-safe`, `lossy-unsafe` | Copilot CLI, Copilot JetBrains | a glob the target cannot express was dropped |
+| `path-glob-per-launch` | `approx` | Copilot CLI | a glob the target expands itself at each command launch |
+| `path-relative-dropped` | `lossy-safe`, `lossy-unsafe` | Claude Code, Copilot JetBrains | a cwd-relative path the target cannot anchor was dropped |
+| `read-carve-out-dropped` | `lossy-safe` | Copilot CLI, Copilot JetBrains | a read grant inside a read deny was dropped (deny wins) |
+| `write-deny-glob-widened` | `lossy-safe` | Codex | a write-deny glob also denies reading |
+| `path-allow-skipped` | `lossy-safe` | Codex, Copilot JetBrains | a grant the target cannot express was skipped |
+| `path-deny-overrides-grant` | `lossy-safe` | Codex, Copilot CLI, Copilot JetBrains | a grant equal to a deny was skipped; the deny wins |
+| `host-apex-split` | `approx` | srt, Claude Code, Copilot CLI, Copilot JetBrains | `**.x` was emitted as `x` plus `*.x` |
+| `host-deny-subdomains` | `lossy-safe` | Copilot CLI, Copilot JetBrains | a denied host also denies its subdomains |
+| `host-port-widened` | `lossy-unsafe` | Codex, Copilot CLI, Copilot JetBrains | an allowed host:port applies to every port |
+| `host-port-all-ports` | `lossy-safe` | Codex, Copilot CLI, Copilot JetBrains | a denied host:port denies every port |
+| `cidr-allow-dropped` | `lossy-safe` | srt, Claude Code, Codex | an allowed CIDR range was dropped |
+| `cidr-deny-dropped` | `lossy-unsafe` | srt, Claude Code, Codex | a denied CIDR range was dropped |
+| `local-binding-widened` | `lossy-unsafe` | Copilot CLI, Copilot JetBrains | local binding also permits connecting to loopback |
+| `local-binding-skipped` | `lossy-safe` | Codex | local binding was not granted |
+| `local-binding-macos-only` | `approx` | Claude Code | local binding applies on macOS only |
+| `unix-socket-skipped` | `lossy-safe` | Codex, Copilot CLI, Copilot JetBrains | a Unix socket grant was not emitted |
+| `unix-socket-platform` | `approx` | Claude Code | Unix socket grants differ per platform |
+| `command-rules-unsupported` | `unsupported` | srt | command rules are outside this target's scope |
+| `command-rules-missing` | `lossy-unsafe` | Codex, Copilot CLI, Copilot JetBrains | command rules are not enforced for this target |
+| `command-ask-as-deny` | `lossy-safe` | Copilot CLI | an ask rule was emitted as a deny |
+| `command-ask-default` | `approx` | Codex | an ask rule relies on the target's default prompting |
+| `command-allow-skipped` | `lossy-safe` | Claude Code, Codex, Copilot CLI, Copilot JetBrains | an allow rule was not emitted |
+| `credential-visible` | `lossy-unsafe` | Copilot CLI, Copilot JetBrains | a declared variable stays visible to the agent |
+| `credential-mask-as-deny` | `lossy-safe` | srt, Claude Code, Codex, Copilot CLI | a masked variable was removed instead of masked |
+| `credential-terminates-all` | `approx` | Claude Code | masking terminates TLS for every allowed host |
+| `credential-tls-scope-dropped` | `approx` | Claude Code | older versions of the target drop the derived TLS-termination scope |
+| `credential-injection-unproven` | `approx` | srt, Copilot CLI | injection is unproven for this target (experimental) |
+| `credential-overlapping-wildcard` | `approx` | srt | an allowed wildcard covering an inject host stays terminated |
+| `credential-direct-dial` | `approx` | srt | terminated hosts are dialed directly, bypassing HTTPS_PROXY |
+| `extension-skipped` | `lossy-safe` | srt | a vendor extension key has no counterpart in this target |
+| `posture-unconfined-tools` | `unsupported` | Claude Code, Codex, Copilot JetBrains | in-process tools, MCP servers or hooks are not OS-confined |
+| `posture-software-checks` | `unsupported` | Copilot CLI, Copilot JetBrains | in-process tools are checked in software only |
+| `posture-fail-open` | `unsupported` | Copilot CLI, Copilot JetBrains | fail-closed is not expressible in user scope |
+| `posture-silent-deactivation` | `unsupported` | Codex | another config layer can silently deactivate the profile |
+| `posture-nested-git-hooks` | `unsupported` | srt, Claude Code, Codex, Copilot CLI, Copilot JetBrains | git control files outside a granted repository's own `.git` stay writable |
+| `posture-keychain-readable` | `unsupported` | srt, Claude Code, Codex | sandboxed commands can read macOS keychain items |
+<!-- end generated -->
+
+A code with two classes is `lossy-unsafe` for a dropped deny and `lossy-safe` for a dropped grant.
+The targets are those of the [translation table](#translation-table); srt, Claude Code and Codex
+report `credential-visible` too when their `[credential_features]` list leaves out `deny`.
+`posture-nested-git-hooks` is explained in
+[ADR 0013](adr/0013-granted-repositories-keep-git-control-files.md). `posture-keychain-readable` is
+reported only when twsrt runs on macOS
+([residual risks](../SECURITY_CONCEPT.md#76-credentials)).
 
 ## Translation table
 
@@ -362,141 +447,6 @@ own target (for example the Copilot flag file), so srt reports them `unsupported
 Copilot in JetBrains is itself the agent and has no command rules, so they are `lossy-unsafe`
 there.
 
-## Findings
-
-A finding carries a target, a class, a code, the affected rule and a message. Classes:
-
-| Class | Meaning | Handling |
-|---|---|---|
-| `approx` | Same direction, documented edge cases differ | reported |
-| `lossy-safe` | Emitted form is stricter, or a grant is dropped | reported |
-| `lossy-unsafe` | Emitted form is looser, including a dropped restriction | refused unless an entry in `[fidelity.accept]` matches |
-| `unsupported` | A fixed posture the target cannot provide, or a concept outside its scope | reported, never refuses |
-
-Accept entries are `"code:rule"` (one rule) or `"code:*"` (every rule of that code), per
-target. `doctor` reports an entry that matches no finding in any profile (`stale-accept`).
-
-<!-- generated: findings -->
-| Code | Class | Targets | Meaning |
-|---|---|---|---|
-| `read-default-grants-only` | `lossy-safe` | Copilot CLI, Copilot JetBrains | read.default allow: the target reads only its default grants |
-| `read-default-roots` | `approx` | srt | read.default deny emulated by denying `~` and reopening the launch directory |
-| `read-default-workdir` | `approx` | Claude Code | read.default deny emulated by blocking reads outside working directories |
-| `path-glob-snapshot` | `approx` | Codex, Copilot CLI, Copilot JetBrains | a bounded glob was expanded to the paths existing now |
-| `path-glob-dropped` | `lossy-safe`, `lossy-unsafe` | Copilot CLI, Copilot JetBrains | a glob the target cannot express was dropped |
-| `path-glob-per-launch` | `approx` | Copilot CLI | a glob the target expands itself at each command launch |
-| `path-relative-dropped` | `lossy-safe`, `lossy-unsafe` | Claude Code, Copilot JetBrains | a cwd-relative path the target cannot anchor was dropped |
-| `read-carve-out-dropped` | `lossy-safe` | Copilot CLI, Copilot JetBrains | a read grant inside a read deny was dropped (deny wins) |
-| `write-deny-glob-widened` | `lossy-safe` | Codex | a write-deny glob also denies reading |
-| `path-allow-skipped` | `lossy-safe` | Codex, Copilot JetBrains | a grant the target cannot express was skipped |
-| `path-deny-overrides-grant` | `lossy-safe` | Codex, Copilot CLI, Copilot JetBrains | a grant equal to a deny was skipped; the deny wins |
-| `host-apex-split` | `approx` | srt, Claude Code, Copilot CLI, Copilot JetBrains | `**.x` was emitted as `x` plus `*.x` |
-| `host-deny-subdomains` | `lossy-safe` | Copilot CLI, Copilot JetBrains | a denied host also denies its subdomains |
-| `host-port-widened` | `lossy-unsafe` | Codex, Copilot CLI, Copilot JetBrains | an allowed host:port applies to every port |
-| `host-port-all-ports` | `lossy-safe` | Codex, Copilot CLI, Copilot JetBrains | a denied host:port denies every port |
-| `cidr-allow-dropped` | `lossy-safe` | srt, Claude Code, Codex | an allowed CIDR range was dropped |
-| `cidr-deny-dropped` | `lossy-unsafe` | srt, Claude Code, Codex | a denied CIDR range was dropped |
-| `local-binding-widened` | `lossy-unsafe` | Copilot CLI, Copilot JetBrains | local binding also permits connecting to loopback |
-| `local-binding-skipped` | `lossy-safe` | Codex | local binding was not granted |
-| `local-binding-macos-only` | `approx` | Claude Code | local binding applies on macOS only |
-| `unix-socket-skipped` | `lossy-safe` | Codex, Copilot CLI, Copilot JetBrains | a Unix socket grant was not emitted |
-| `unix-socket-platform` | `approx` | Claude Code | Unix socket grants differ per platform |
-| `command-rules-unsupported` | `unsupported` | srt | command rules are outside this target's scope |
-| `command-rules-missing` | `lossy-unsafe` | Codex, Copilot CLI, Copilot JetBrains | command rules are not enforced for this target |
-| `command-ask-as-deny` | `lossy-safe` | Copilot CLI | an ask rule was emitted as a deny |
-| `command-ask-default` | `approx` | Codex | an ask rule relies on the target's default prompting |
-| `command-allow-skipped` | `lossy-safe` | Claude Code, Codex, Copilot CLI, Copilot JetBrains | an allow rule was not emitted |
-| `credential-visible` | `lossy-unsafe` | Copilot CLI, Copilot JetBrains | a declared variable stays visible to the agent |
-| `credential-mask-as-deny` | `lossy-safe` | srt, Claude Code, Codex, Copilot CLI | a masked variable was removed instead of masked |
-| `credential-terminates-all` | `approx` | Claude Code | masking terminates TLS for every allowed host |
-| `credential-tls-scope-dropped` | `approx` | Claude Code | older versions of the target drop the derived TLS-termination scope |
-| `credential-injection-unproven` | `approx` | srt, Copilot CLI | injection is unproven for this target (experimental) |
-| `credential-overlapping-wildcard` | `approx` | srt | an allowed wildcard covering an inject host stays terminated |
-| `credential-direct-dial` | `approx` | srt | terminated hosts are dialed directly, bypassing HTTPS_PROXY |
-| `extension-skipped` | `lossy-safe` | srt | a vendor extension key has no counterpart in this target |
-| `posture-unconfined-tools` | `unsupported` | Claude Code, Codex, Copilot JetBrains | in-process tools, MCP servers or hooks are not OS-confined |
-| `posture-software-checks` | `unsupported` | Copilot CLI, Copilot JetBrains | in-process tools are checked in software only |
-| `posture-fail-open` | `unsupported` | Copilot CLI, Copilot JetBrains | fail-closed is not expressible in user scope |
-| `posture-silent-deactivation` | `unsupported` | Codex | another config layer can silently deactivate the profile |
-| `posture-nested-git-hooks` | `unsupported` | srt, Claude Code, Codex, Copilot CLI, Copilot JetBrains | git control files outside a granted repository's own `.git` stay writable |
-| `posture-keychain-readable` | `unsupported` | srt, Claude Code, Codex | sandboxed commands can read macOS keychain items |
-<!-- end generated -->
-
-A code with two classes is `lossy-unsafe` for a dropped deny and `lossy-safe` for a dropped grant.
-The targets are those of the [translation table](#translation-table); srt, Claude Code and Codex
-report `credential-visible` too when their `[credential_features]` list leaves out `deny`.
-`posture-nested-git-hooks` is explained in
-[ADR 0013](adr/0013-granted-repositories-keep-git-control-files.md). `posture-keychain-readable` is
-reported only when twsrt runs on macOS
-([residual risks](../SECURITY_CONCEPT.md#76-credentials)).
-
-## Credential features
-
-| Feature | srt | Claude Code | Codex | Copilot CLI | Copilot JetBrains |
-|---|---|---|---|---|---|
-| `deny` (remove the variable) | yes | yes | yes | yes (needs `copilot_output`) | no |
-| `mask` (placeholder, substituted at inject hosts) | yes, experimental; requires `tls-terminate` | yes | no | yes (needs `copilot_settings`), experimental | no |
-| `tls-terminate` (termination scoped to inject hosts) | yes | approx (Claude Code ≤ 2.1.332 drops `excludeDomains`, 2.1.358 honors it) | no | native, nothing to emit | no |
-| Selected when the target is absent from `[credential_features]` | `deny` | `deny` | `deny` | `deny` | none |
-
-Listing a target replaces its default, it does not add to it: `srt = ["mask", "tls-terminate"]`
-drops `deny`, so a variable declared `{"mode": "deny"}` would stay visible to srt: a
-`lossy-unsafe` `credential-visible` finding, refused unless accepted. Include `deny` in every
-list that should still remove variables.
-
-Selecting an unsupported feature, an unknown name, `tls-terminate` without `mask`, srt `mask`
-without `tls-terminate` (srt 0.0.83 refuses masked variables without `network.tlsTerminate`), or
-Copilot `mask` without `copilot_settings` is a load error. An experimental cell works and adds
-an `approx` `credential-injection-unproven` finding.
-
-| Target | `deny` | `mask` |
-|---|---|---|
-| srt | `credentials.envVars: [{name, mode: "deny"}]`, sorted by name | `{name, mode: "mask", injectHosts}` and `network.tlsTerminate.excludeDomains` listing every allowed host overlapping no inject host; the terminated hosts are named in a finding. CA settings from `extensions.srt` are merged in |
-| Claude Code | `sandbox.credentials.envVars` entries, owned and removed when empty | as srt, with `sandbox.network.tlsTerminate` under `tls-terminate` |
-| Codex | `shell_environment_policy.filters."<NAME>" = "exclude"`; twsrt owns the set of `"exclude"` filters, keeps `"include"` filters and every other key, warns about dropped ones; legacy `exclude`/`include_only` keys fail generation | — |
-| Copilot CLI | one `--secret-env-vars=A,B` flag, sorted | `sandbox.credentials.envVars.<NAME>.injectHosts`; hand-set entries the policy does not mask are dropped with a warning |
-| Copilot JetBrains | — (`lossy-unsafe` per variable) | — |
-
-A mask entry where `mask` is not active becomes `deny` (`lossy-safe`); where `deny` is not
-active either it stays visible (`lossy-unsafe`). A masked secret never reaches a target as its
-real value through a fallback. Decision record: [ADR 0011](adr/0011-credentials.md).
-
-## Vendor extensions
-
-`extensions.<vendor>` carries native keys without a core concept, as dotted paths from the
-vendor's root configuration file. Each vendor accepts only its allowlist; a key a generator
-owns or fixes fails, naming the owning concept. Allowlisted keys are owned by their target:
-written when present, removed by `-w` when absent, reported by `diff`. Keys meant to stay
-hand-managed (Claude `sandbox.excludedCommands`, `sandbox.autoAllowBashIfSandboxed`) are on no
-allowlist.
-
-| Vendor | Allowlisted keys |
-|---|---|
-| `srt` | every key of srt 0.0.84's schema that twsrt does not own (`enabled`, `default`, `filesystem.default`, `network.default` and `filesystem.disabled` are posture; `network.allowRead` and `network.allowWrite` grant hosts and belong to network), e.g. `allowPty`, `ignoreViolations`, `enableWeakerNetworkIsolation`, `network.allowMachLookup`, `network.httpProxyPort`, `filesystem.allowRead` (additive to `read.allow`); and `network.tlsTerminate.caCertPath`, `caKeyPath`, `extraCaCertPaths`, emitted only while twsrt renders termination (otherwise `extension-skipped`, because a `tlsTerminate` object alone terminates every host); `make srt-schema-check` keeps the table current |
-| `claude` | `sandbox.network.allowMachLookup`, `sandbox.network.httpProxyPort`, `sandbox.network.socksProxyPort`, `sandbox.enableWeakerNetworkIsolation`, `sandbox.enableWeakerNestedSandbox`, `sandbox.ignoreViolations` |
-| `codex` | none yet |
-| `copilot` | none yet; JetBrains would classify each key as `lossy-safe` or `lossy-unsafe` |
-
-
-## srt rendering
-
-srt reads the whole settings file, so twsrt owns all of it (`generate srt`, `show srt`).
-
-| Policy | srt settings |
-|---|---|
-| (fixed) | `enabled: true` |
-| `filesystem.read.deny` / `read.allow` | `filesystem.denyRead` / `allowRead` (`allowRead` only when non-empty) |
-| `filesystem.read.default: deny` | `~` added to `denyRead`, `.` to `allowRead` (`approx` `read-default-roots`) |
-| `filesystem.write.allow` / `write.deny` | `filesystem.allowWrite` / `denyWrite`, implied and policy-file denies included |
-| `network.allow` / `network.deny` | `network.allowedDomains` (empty under `mode: off`) / `deniedDomains`; `**.x` as `x` + `*.x`; CIDR dropped |
-| `network.localBinding`, `unixSockets`, `allUnixSockets` | `allowLocalBinding`, `allowUnixSockets`, `allowAllUnixSockets`, only when set |
-| `credentials` | `credentials.envVars: [{name, mode, injectHosts?}]`, sorted by name; with `mask`, `network.tlsTerminate.excludeDomains` ([Credential features](#credential-features)) |
-| `commands.*` | — (`unsupported` `command-rules-unsupported` for `deny`/`ask`) |
-| `extensions.srt` | merged at its dotted path; `filesystem.allowRead` adds to `read.allow` |
-
-`denyRead`, `denyWrite`, `allowWrite`, `allowedDomains` and `deniedDomains` are always emitted,
-even empty: srt reads an empty `allowedDomains` as "no network".
-
 ## Rule mapping per agent
 
 The native form each rule becomes; `—` = no output. The Copilot column shows the flag snippet;
@@ -511,6 +461,7 @@ srt receives the policy almost verbatim ([srt rendering](#srt-rendering)).
 | `read.deny` glob | `Read(g)`, `Edit(g)` deny | — | filesystem `deny` |
 | `write.deny` exact path | `Edit(p)` deny | — | filesystem `read` |
 | `write.deny` glob | `Edit(g)` deny | — | filesystem `deny` (`lossy-safe` `write-deny-glob-widened`) |
+| `read.allow` absolute or home path | `sandbox.filesystem.allowRead` | — | filesystem `read` |
 | `write.allow` absolute or home path | `Edit(//p)` / `Edit(~/p)` allow (+ `/**` for directories); see [ADR 0002](adr/0002-claude-file-rules-as-permission-rules.md) | `--allow-tool 'shell'`, `'read'`, `'edit'`, `'write'` (once) | profile workspace root |
 | `write.allow` relative path | `Edit(p)` allow, left relative so it anchors at the launch cwd (+ `/**`) | as above | named path → filesystem `write`; `.` omitted |
 | `network.allow` | `WebFetch(domain:X)` allow + `sandbox.network.allowedDomains` | `--allow-url 'X'` | domain `allow` |
@@ -518,6 +469,7 @@ srt receives the policy almost verbatim ([srt rendering](#srt-rendering)).
 | `commands.allow` | — | — | — (would auto-approve unsandboxed execution) |
 | `commands.deny` | `Bash(c)`, `Bash(c *)` deny | `--deny-tool 'shell(c)'` | prefix `forbidden` (only with `codex_rules`) |
 | `commands.ask` | `Bash(c)`, `Bash(c *)` ask | `--deny-tool 'shell(c)'` (`lossy-safe`) | — (Codex prompts by default) |
+| `credentials` as `deny` | `sandbox.credentials.envVars` | one `--secret-env-vars=A,B` | `shell_environment_policy.filters` `"exclude"` |
 
 Every `read.deny` path also arrives as an implied `write.deny`; Claude drops
 the resulting duplicate `Edit(p)`, and Codex keeps `deny`, which outranks
@@ -537,6 +489,25 @@ suffix, directories and paths that do not exist get an additional `/**`
 variant (fail-safe: assume directory). Absolute paths use Claude's `//`
 filesystem-root anchor, because a single leading `/` anchors at the settings
 source and silently matches nothing.
+
+## srt rendering
+
+srt reads the whole settings file, so twsrt owns all of it (`generate srt`, `show srt`).
+
+| Policy | srt settings |
+|---|---|
+| (fixed) | `enabled: true` |
+| `filesystem.read.deny` / `read.allow` | `filesystem.denyRead` / `allowRead` (`allowRead` only when non-empty) |
+| `filesystem.read.default: deny` | `~` added to `denyRead`, `.` to `allowRead` (`approx` `read-default-roots`) |
+| `filesystem.write.allow` / `write.deny` | `filesystem.allowWrite` / `denyWrite`, implied and policy-file denies included |
+| `network.allow` / `network.deny` | `network.allowedDomains` (empty under `mode: off`) / `deniedDomains`; `**.x` as `x` + `*.x`; CIDR dropped |
+| `network.localBinding`, `unixSockets`, `allUnixSockets` | `allowLocalBinding`, `allowUnixSockets`, `allowAllUnixSockets`, only when set |
+| `credentials` | `credentials.envVars: [{name, mode, injectHosts?}]`, sorted by name; with `mask`, `network.tlsTerminate.excludeDomains` ([Credential features](#credential-features)) |
+| `commands.*` | — (`unsupported` `command-rules-unsupported` for `deny`/`ask`) |
+| `extensions.srt` | merged at its dotted path; `filesystem.allowRead` adds to `read.allow` |
+
+`denyRead`, `denyWrite`, `allowWrite`, `allowedDomains` and `deniedDomains` are always emitted,
+even empty: srt reads an empty `allowedDomains` as "no network".
 
 ## Claude sandbox key mapping
 
@@ -600,83 +571,12 @@ key does not have that effect.
 |---|---|
 | `permissions.deny`, `permissions.ask` | replaced |
 | `permissions.allow` | `WebFetch(domain:…)` and `Edit(…)` entries replaced (twsrt owns them); other allows kept |
-| every owned key (table above) | replaced, or removed when the policy no longer sets it; Claude-only keys kept; the three managed-empty filesystem lists reset to `[]` |
+| every owned key ([key mapping](#claude-sandbox-key-mapping)) | replaced, or removed when the policy no longer sets it; Claude-only keys kept; the three managed-empty filesystem lists reset to `[]` |
 | everything else (hooks, plugins, model, theme, …) | kept |
 
-Existing hand-maintained `~/.claude/settings.json`:
-
-```json
-{
-  "permissions": {
-    "deny": ["Bash(old-deny-entry)"],
-    "ask": ["Bash(old-ask-entry)"],
-    "allow": [
-      "Read", "Glob", "Grep", "WebSearch",
-      "Bash(npm test:*)",
-      "mcp__memory__store",
-      "WebFetch(domain:old.example.com)"
-    ],
-    "additionalDirectories": ["/home/user/other-project"]
-  },
-  "hooks": {
-    "PreToolUse": [
-      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "my-hook" }] }
-    ]
-  },
-  "sandbox": {
-    "network": {
-      "allowedDomains": ["old.example.com"],
-      "allowLocalBinding": true
-    },
-    "autoAllowBashIfSandboxed": true,
-    "excludedCommands": ["docker"]
-  }
-}
-```
-
-After `twsrt generate claude -w` with `network.allow` `github.com` and
-`*.github.com`, `filesystem.read.deny` `~/.aws`, `commands.deny` `rm` and `sudo`,
-`commands.ask` `git push` (the `Edit(...)` denies for the policy files, added by every compile,
-are left out for brevity; twsrt re-appends the keys it owns, so the real key order differs):
-
-```json
-{
-  "permissions": {
-    "deny": [
-      "Read(~/.aws)", "Read(~/.aws/**)", "Edit(~/.aws)", "Edit(~/.aws/**)",
-      "Bash(rm)", "Bash(rm *)", "Bash(sudo)", "Bash(sudo *)"
-    ],
-    "ask": ["Bash(git push)", "Bash(git push *)"],
-    "allow": [
-      "Read", "Glob", "Grep", "WebSearch",
-      "Bash(npm test:*)",
-      "mcp__memory__store",
-      "WebFetch(domain:*.github.com)",
-      "WebFetch(domain:github.com)"
-    ]
-  },
-  "hooks": {
-    "PreToolUse": [
-      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "my-hook" }] }
-    ]
-  },
-  "sandbox": {
-    "network": {
-      "allowedDomains": ["*.github.com", "github.com"],
-      "deniedDomains": [],
-      "strictAllowlist": true
-    },
-    "autoAllowBashIfSandboxed": true,
-    "excludedCommands": ["docker"],
-    "filesystem": { "denyRead": [], "denyWrite": [], "allowWrite": [] },
-    "enabled": true,
-    "allowUnsandboxedCommands": false,
-    "failIfUnavailable": true
-  }
-}
-```
-
-What changed and what did not:
+An example: a hand-maintained file denies `Bash(old-deny-entry)`, asks for `Bash(old-ask-entry)`,
+allows `WebFetch(domain:old.example.com)` and sets `allowLocalBinding`; the policy allows
+`github.com`, read-denies `~/.aws`, and has other command rules.
 
 ```
   permissions.deny          ← REPLACED  (old-deny-entry gone; paths, hosts, commands)
@@ -733,8 +633,7 @@ claude --setting-sources project,local --settings .twsrt/<profile>/claude-settin
 ```
 
 twsrt does not launch Claude and cannot check the flags; the launcher must
-pass them. This section records why the line works, what is documented
-versus observed, and what breaks if Claude Code changes.
+pass them.
 
 **Settings loaded per launch style:**
 
@@ -747,21 +646,11 @@ claude --setting-sources
   --settings X             yes         yes         yes       yes      NO    ← what --project needs
 ```
 
-**Claude Code behaviour the premise depends on:**
-
-| # | Claim | Source |
-|---|---|---|
-| 1 | Precedence: managed > command line (`--settings`) > local > project > user | documented, settings.md "Settings precedence" |
-| 2 | List keys (`permissions.deny`, `sandbox.filesystem.*`, `sandbox.network.allowedDomains`, …) are combined across scopes; a scope can add entries but never remove another scope's | documented, settings.md and sandboxing.md |
-| 3 | No setting subtracts an entry defined in another scope | no such mechanism found in the settings, permissions or sandboxing docs (searched 2026-10-02) |
-| 4 | `--setting-sources` takes a comma list of `user`, `project`, `local`; managed settings always load | documented, cli-reference.md |
-| 5 | `--setting-sources project,local --settings X` in an interactive session skips the user file and applies `X` | the docs do not say whether the flag applies to interactive sessions; verified by hand on 2026-10-02 |
-| 6 | User, project, local and managed settings files are watched and reloaded mid-session; a `--settings` file is not | documented, settings.md "When edits take effect"; watcher skips `flagSettings` (2.1.331 binary) |
-| 7 | `allowUnsandboxedCommands: false` from `--settings` makes the sandbox admin-required | documented, sandboxing.md (2.1.285 or later) |
-
-Claims 2 and 3 are why a project cannot drop a rule by layering a file on
-top: only not loading the global file works (claims 4 and 5). `./.twsrt` is added
-to `filesystem.write.deny` because an agent able to write it could loosen a later launch.
+Two facts decide this: Claude Code combines list settings across scopes and no scope can remove
+another scope's entry, so a dropped deny returns as long as the user file loads; and
+`--setting-sources project,local` keeps it from loading. Sources and test dates:
+[ADR 0004](adr/0004-per-project-policy.md#evidence). `./.twsrt` is added to
+`filesystem.write.deny` because an agent able to write it could loosen a later launch.
 
 **Refused directories.** `--project` fails, preview included, while `./.twsrt` or
 `./.twsrt/<profile>` is a symlink (a cloned repository could redirect the write)
@@ -777,19 +666,15 @@ would keep loading that frozen policy. Delete what the error names.
   launch, since every launch regenerates `X`. Preferences changed inside such a
   session may not persist: the user file is not one of its sources.
 - The repository's `.claude/settings.json` and `.claude/settings.local.json`
-  still load and can add rules. They cannot loosen the sandbox (claim 7), except
+  still load and can add rules. They cannot loosen the sandbox, except
   through `autoAllowBashIfSandboxed`; a plain `claude` launch lacks that lock.
 - Managed settings cannot be skipped and still apply.
 - Starting `claude` without both flags in a project directory is not unsafe:
   the global file loads.
 
-**If Claude Code changes:**
-
-| Change | Effect | Direction |
-|---|---|---|
-| `--setting-sources` stops excluding the user file | dropped denies return through the union | fails closed: stricter, the feature stops working |
-| `--settings` stops being honoured with `user` excluded | project session runs with no twsrt policy, only repo and managed settings | fails **open**: re-verify after Claude Code upgrades |
-| Lists replace instead of union across scopes | `--settings X` alone would suffice | harmless |
+**The change to watch for:** if Claude Code stopped honoring `--settings` while the user file is
+excluded, a project session would run without any twsrt policy. If `--setting-sources` stopped
+excluding the user file, dropped denies would return: stricter, not looser.
 
 **Re-verify** after a Claude Code upgrade, from a plain terminal:
 
@@ -881,16 +766,11 @@ not support hook-driven `ask` decisions.
 
 **Posture and silent deactivation.** MCP servers and hooks run outside the sandbox
 (`posture-unconfined-tools`). A top-level `sandbox_mode` or `sandbox_workspace_write` in the owned
-`config.toml` fails generation and `diff` (`_reject_legacy_sandbox`). The same keys in a
-`[profiles.*]` table or any other Codex config layer, or `--sandbox` on the CLI, make Codex
-silently ignore `default_permissions`; `--disable network_proxy`, `-c features.network_proxy=false`
-or the key in another layer turn the proxy off. By Codex's source (0.180.0), a trusted project's
-`.codex/config.toml` can also replace `default_permissions`, or set `approvals_reviewer` so that a
-model approves escalations. twsrt cannot see any of these and reports them as the
-`unsupported` finding `posture-silent-deactivation` on every render
-([SECURITY_CONCEPT §7.3](../SECURITY_CONCEPT.md#73-codex-profile-silent-deactivation)); run
-`codex doctor` after changing Codex config. Permission profiles are Beta and `.rules`
-Experimental upstream. Restart Codex after generating.
+`config.toml` fails generation and `diff`. The same keys in another config layer make Codex ignore
+the profile, which twsrt cannot see: `posture-silent-deactivation` on every render. All ways this
+happens: [SECURITY_CONCEPT §7.3](../SECURITY_CONCEPT.md#73-codex-profile-silent-deactivation). Run
+`codex doctor` after changing Codex config, and restart Codex after generating. Permission profiles
+are Beta and `.rules` Experimental upstream.
 
 **Owned keys in `~/.codex/config.toml`**, each pinned against a distinct
 silent-weakening vector and checked by `diff`:
@@ -912,15 +792,9 @@ credentials are never printed.
 
 ## Copilot flags
 
-| Policy rule | Flag |
-|---|---|
-| any `write.allow` | `--allow-tool 'shell'`, `'read'`, `'edit'`, `'write'`, emitted once |
-| `network.allow` | `--allow-url 'X'`, only without `copilot_settings` |
-| `network.deny` | `--deny-url 'X'`, only without `copilot_settings` |
-| `commands.deny` | `--deny-tool 'shell(c)'` |
-| `commands.ask` | `--deny-tool 'shell(c)'` (`lossy-safe` `command-ask-as-deny`) |
-| `credentials` translated as `deny` | one `--secret-env-vars=A,B` |
-| `filesystem.*` | — (native sandbox or the srt wrapper enforces) |
+The flags per rule are in the Copilot column of
+[Rule mapping per agent](#rule-mapping-per-agent). `--allow-url` and `--deny-url` are emitted only
+without `copilot_settings`.
 
 Deny flags take precedence over every allow, `--allow-all-tools` and `--yolo`
 included. twsrt never emits `--yolo`.
@@ -1121,23 +995,6 @@ renders the srt settings from the compiled policy in memory and probes them; `di
 the deployed `~/.srt-settings.json` matches. It exercises srt only (`srt -s <settings> -c`), not
 the agents' native sandboxes and not command rules. Design rationale:
 [ADR 0007](adr/0007-probes-are-derived-and-judged-differentially.md).
-
-### Probe patterns
-
-| Pattern | Guarantees | Details |
-|---|---|---|
-| Derived probes | the probe set follows the compiled settings; unprobeable rules show as `SKIP` | [Maintaining the probe set](#maintaining-the-probe-set) |
-| Control vs. sandbox run | a block counts only if the same command works outside the sandbox | [Execution model](#execution-model) |
-| OS-denial exception | a root-owned path denied below srt still passes, with a reason | [Execution model](#execution-model) |
-| One-byte read | read denies are proven without leaking content (stdout discarded) | [Read probes](#read-probes) |
-| Realpath twin | a deny that a symlink turns into a no-op shows as its own failing row | [Read probes](#read-probes) |
-| Append-open write | write denies are proven without truncating or touching mtime | [Write probes](#write-probes) |
-| Glob witness | a deny glob is observed on a matching file inside a writable root, below the glob's prefix | [Write probes](#write-probes) |
-| HEAD request | domain rules are proven by connecting, regardless of HTTP status | [Network probes](#network-probes) |
-| Proxy verdict | a wildcard domain is proven by srt's answer to a made-up subdomain, no DNS needed | [Network probes](#network-probes) |
-| Allowlist canary | allowlist mode itself is on: a non-allowlisted host is blocked | [Network probes](#network-probes) |
-| Section options | `--denyRead`, `--denyWrite`, … run one settings key's probes | below |
-| Artifact cleanup | created files and witness directories are removed; pre-existing files never | [Write probes](#write-probes), [Known limits](#known-limits) |
 
 ### Execution model
 
@@ -1410,21 +1267,8 @@ Exit codes: `0` every executed probe passed, `1` any `FAIL`, `INVALID`, or
 
 ### Maintaining the probe set
 
-There is no probe catalogue to maintain. Every probe is derived at run time from the srt
-rendering of the compiled policy, so the tests follow the rules and cannot fall out of sync:
-
-```
- fragments (*.jsonc)
-        │  compile + render srt, in memory
-        ▼
- srt settings (temporary file)
-        │  derive_probes()
-        ▼
- Probe(kind, rule, command, expect)
-        │  run_probe(): control + sandbox
-        ▼
- judge() → PASS | FAIL | INVALID | SKIP | ERROR
-```
+Every probe is derived at run time from the srt rendering of the compiled policy, so the tests
+follow the rules.
 
 | To change | Edit | Consequence |
 |---|---|---|
@@ -1454,73 +1298,117 @@ Derivation and verdict logic are covered by `tests/lib/test_probe.py` and
   Find leftovers with
   `find ~ \( -name '.twsrt-probe-*' -o -name '.twsrt-test-*' \) 2>/dev/null`.
 
-## Diagnostic output
+## After an agent upgrade
 
-Generated JSON, TOML, rules, and Copilot flags stay unstyled on stdout so
-they can be piped. stdout carries a command's result; narration about side
-effects goes to stderr, so `generate -w` leaves stdout capturable
-(`--project -w` prints only the `.twsrt/<profile>` directory there). Generators return
-warnings as data and never write to the terminal; the CLI owns severity,
-stream and color.
+For anyone who runs twsrt. Nothing here changes twsrt itself.
 
-Every stderr notice starts with its severity, so color is never the only
-signal: `Error:` means the command failed (non-zero exit), `Warning:` means
-it succeeded but something looks wrong, `Info:` means nothing is wrong.
-Optional items that are not configured (a target without its `[targets]` key) are `Info:`,
-never `Error:`. Translation findings are printed by `generate` as their own block on stderr,
-grouped by target ([Findings](#findings)); refused ones are followed by one `Error:` and the
-`[fidelity.accept]` block that would accept them.
+Each generator encodes what one agent release does with a native setting; the findings and their
+messages state those assumptions. An agent release can change them silently. After upgrading
+Claude Code, Codex, Copilot CLI or the Copilot JetBrains plugin:
 
-| Kind | Color | Stream |
+1. `twsrt diff <target>`. Only a `<target>: N missing, M extra` line means the target file no
+   longer matches. `policy: drift` means the fragments changed since the last `-w`, which no agent
+   release causes.
+2. Check each `+`/`-` entry against the release notes before you re-generate. If the release
+   renamed or moved a key twsrt owns, `generate -w` writes the old key back: the next diff is
+   clean, but the agent ignores the key and its rule is not enforced. Then twsrt has to learn the
+   new key first ([Adopting a vendor release](#adopting-a-vendor-release)).
+3. `twsrt generate <target> --findings`: read the release notes for every sandbox setting a
+   finding of that target names. A changed default, a new switch or a changed meaning makes the
+   finding, or the translation behind it, stale.
+4. Re-generate with `-w` once twsrt writes keys the release reads.
+
+After upgrading srt, run `twsrt test`: it probes your policy against the installed srt
+([Sandbox probes](#sandbox-probes)). It runs under standalone srt only and does not exercise Claude
+Code's bundled sandbox, Codex or Copilot, so a release that changes their enforcement is noticed
+through step 3, not by a failing probe.
+
+## Compiler model
+
+```
+ config.toml ──► load + validate ──► resolve profile ──► parse + validate JSONC ──► compose
+                                                                                     │
+ derive network mode ◄── granted-repo denies ◄── policy-file denies ◄── implied denies ◄┘
+                  │
+                  ▼
+   compiled policy (policy.json) ──► Policy model ──► generators ──► target files + findings
+                                                          │
+                                       credential features, [fidelity.accept]
+```
+
+| Concept | Responsibility |
+|---|---|
+| Fragment | A named `.jsonc` object of the common schema holding one reusable policy slice. Fragments never reference each other |
+| Profile | Selects ordered fragment names; may extend other profiles |
+| Compiled policy | The composed fragments plus compile-time additions, key-sorted strict JSON in the fragment schema (`compile.CompiledPolicy`) |
+| Policy model | Frozen, typed dataclasses (`policy.Policy`): every path and host parsed once; the only contract between compilation and generators |
+| Target | A generator turning the policy model into native files and findings |
+
+### Phases
+
+| Phase | Input | Fails on |
 |---|---|---|
-| `Error:` | red, bold | stderr |
-| `Warning:` | yellow; red, bold when urgent (a skipped JetBrains file) | stderr |
-| `Info:` skipped targets, fragments the editor will create, migration notes, restart hints, the preview's "nothing written" footer (bold) | cyan | stderr |
-| Write narration: `Wrote …`, `Would write …` | green (done) / cyan | stderr |
-| Report info: `test` header and `--- summary ---` heading, `edit -n` paths, preview section headers | cyan | stdout |
-| Count lines: `test` `passed=…`, `doctor: …` | green when clean, else red (`doctor`: yellow for warnings only) | stdout |
-| Clean diff | green | stdout |
-| Drift (policy, target header) | yellow | stdout |
-| Diff entry missing from target / extra in target | green `+` / red `-` | stdout |
-| `doctor` severity: error / warning / info | bold red / yellow / cyan | stdout |
-| Debug (`--verbose`) | dim cyan | stderr |
+| Configuration loading | `config.toml` | Unknown or removed keys, schema 1, unknown fragments or parents, inheritance cycles, colliding profile directory names, a fragment path not ending in `.jsonc`, shared output paths, unsupported credential features |
+| Profile resolution | Profile name (`default_profile` unless `-p`) | Unknown profile; a profile selecting no fragment |
+| JSONC parsing and validation | Selected `.jsonc` files | JSONC syntax; unknown keys, wrong types, invalid paths or hosts, extension keys off the allowlist or owned by twsrt (each naming fragment and JSON pointer) |
+| Composition | Parsed objects | Unequal scalars, incompatible types, a value in opposing lists, a credential declared differently |
+| Compile-time rules | Composed document | No `filesystem.read.default`; `network.mode` contradicting the allow list; an inject host no allow entry covers |
+| Translation | Policy model | A rendering conflict in a target file; an unaccepted `lossy-unsafe` finding |
+| Write | Staged files | Nothing is written until every target rendered; each file is replaced atomically |
 
-Colors are enabled only on an interactive terminal; `NO_COLOR` (even empty)
-disables ANSI output. Long lines are never broken, so piped output stays
-one entry per line. `diff` reports per target, naming each drifted file,
-with the `+`/`-` legend printed once:
+### Profile resolution
 
-```
-policy: no drift
-claude: 2 missing, 1 extra  /Users/x/.claude/settings.json
-  + Bash(terraform)
-  + Bash(terraform *)
-  - Bash(docker run:*)
+- Parents resolve before children; diamond inheritance and repeated
+  fragment names are deduplicated by first occurrence.
+- Inheritance is selection reuse, not override precedence: a child adds
+  fragments but cannot change a value a parent set; that is a compile error, so no profile
+  silently weakens another. Model intentional variants as separate profiles sharing a
+  non-conflicting base.
 
-+ missing from target   - in target, not in the policy
-```
+### JSONC and composition
 
-`--verbose` goes before the subcommand and reports lifecycle facts only:
-selected profile, agent names, counts, target paths, caught exception
-tracebacks. It never prints policy contents, rule patterns, domains,
-environment values, or credentials. `test` is the exception: with `-v` it
-traces the whole run on stderr so a verdict can be reproduced by hand. In
-order: the compiled profile, the resolved `srt` binary and where its version came from, the
-preflight, the scratch directory, every derivation decision (which file
-inside a deny directory is probed, symlink detection, why a rule is
-skipped), the keyword filter, and per probe the control and sandboxed
-command as copyable `exec:` lines, each followed by `exit=<code> in <ms>ms`
-with the stderr tail, artifact cleanup, and the verdict with its reason:
+twsrt parses JSONC itself (no parser dependency): `//` and `/* … */`
+comments, source locations preserved for errors, everything else strict JSON.
+The selected documents form a structural union:
 
-```
-Debug: exec: sh -c 'head -c 1 -- /Users/x/.ssh/config'
-Debug: exit=0 in 12ms
-Debug: exec: srt -s /tmp/twsrt-test-settings-x/srt-settings.json -c 'head -c 1 -- /Users/x/.ssh/config'
-Debug: exit=1 in 88ms stderr: head: /Users/x/.ssh/config: Operation not permitted
-Debug: verdict PASS read-deny ~/.ssh control=0 sandbox=1 101ms
-```
+| Values at the same path | Result |
+|---|---|
+| Objects | Merge recursively |
+| Arrays | Deduplicated union. The policy lists (`filesystem.*.*`, `network.allow`/`deny`/`unixSockets`, `commands.*`, inject hosts) are sorted, so output is independent of fragment order; extension arrays keep first-seen order, because a vendor list may be a sequence |
+| Equal scalars | Keep the value |
+| Unequal scalars, different JSON types | Fail with profile, JSON pointer and both fragment paths |
 
-Command stdout is still never captured or logged.
+The same value in `read.allow`/`read.deny`, `write.allow`/`write.deny`, `read.deny`/`write.allow`,
+`network.allow`/`network.deny` or two command actions fails, naming both fragments. A credential
+declared in several fragments must be declared identically. There is no "safer value wins"
+heuristic: it could conceal an authoring error.
+
+**Write denies are implied.** After composition every `read.deny` path is added to
+`write.deny`, plus the absolute path of `./.twsrt` under `--project`, plus the policy files:
+`config.toml`, every fragment path, `policy_output` and `srt_settings`
+(`AppConfig.policy_files`), absolute (`~/…` under the home directory) and, behind a symlink,
+also as the real path. Why: [ADR 0001](adr/0001-deny-read-implies-deny-write.md),
+[ADR 0008](adr/0008-policy-files-are-write-denied.md).
+
+**Granted repositories keep their git control files.** For every absolute or `~` literal
+`write.allow` entry `P`, also spelled `P/**`, `P/.git/config` and `P/.git/hooks` are added to
+`write.deny` if they exist at generate time and are not granted themselves, by either spelling;
+behind a symlink also as the real path. A grant twsrt cannot look into, or whose real path is no
+literal rule, fails compilation. The agents protect them only in the session's repository (srt
+and Claude Code also below the launch directory); a hook planted in a granted repository outside
+it runs unsandboxed at the user's next `git` command there. Repositories below a grant stay open
+in every target, Codex included, and below the launch directory in Copilot and Codex:
+`posture-nested-git-hooks`. Why: [ADR 0013](adr/0013-granted-repositories-keep-git-control-files.md).
+
+**Network mode is explicit.** The compiled policy always states `network.mode`, so no generator
+infers "no network" from an empty list, whose meaning differs per vendor.
+
+### The compiled policy feeds every target
+
+Generators consume the policy model built from the compiled document in memory, never the
+fragments and never a file on disk. `-w` rewrites `policy_output` on every run, whichever target
+is named (`--project` writes `./.twsrt/P/policy.json` instead)
+([ADR 0012](adr/0012-compiled-policy-is-the-source-of-truth.md)).
 
 ## Invariants
 
@@ -1579,7 +1467,7 @@ Register it in `agent._build_registry()`. The target also needs:
 2. an entry in `AppConfig.agent_target` and `models.AGENT_TARGET_KEYS`;
 3. its name in `capabilities.TARGETS` (validates `[fidelity.accept]` and `[credential_features]`),
    its column in the credential capability matrix, and a finding code in `fidelity.CODES`
-   (documented above) for every translation that is not `exact`;
+   for every translation that is not `exact`;
 4. a cell in every case of `controls.CASES` (`tests/lib/test_controls.py` fails on a missing
    one, `tests/lib/test_matrix.py` on a cell the generator contradicts), then `make reference`
    to regenerate the [Translation table](#translation-table);
@@ -1591,34 +1479,11 @@ composition rule if it is a set (`compile._SET_PATHS`, `_OPPOSING`), a control i
 `controls.CONTROLS` and a case with a cell per target in `controls.CASES`. A new credential kind,
 mode or feature, or a vendor gaining a capability, is additive in the same way.
 
-**A new finding code** goes into `fidelity.CODES`, the [Findings](#findings) table, and the cell
+**A new finding code** goes into `fidelity.CODES` and the cell
 of every case whose generator reports it, or into `controls.UNCONTROLLED_CODES` with a reason if
-it belongs to no control. Run `make reference` after any change to `controls.py`.
-
-## After an agent upgrade
-
-For anyone who runs twsrt. Nothing here changes twsrt itself.
-
-Each generator encodes what one agent release does with a native setting; the findings and their
-messages state those assumptions. An agent release can change them silently. After upgrading
-Claude Code, Codex, Copilot CLI or the Copilot JetBrains plugin:
-
-1. `twsrt diff <target>`: exit `1` means drift or an error. Only a `<target>: N missing, M extra`
-   line means the target file no longer matches; `policy: drift` means a fresh compile differs
-   from the `policy.json` the last `-w` wrote, which no agent release causes. Check each `+`/`-`
-   entry against the release notes before re-generating. If the release renamed or moved an owned
-   key, `generate -w` writes the old key back: the next diff is clean, but the agent ignores that
-   key and its rule is not enforced. Then twsrt has to learn the new key first
-   ([Adopting a vendor release](#adopting-a-vendor-release)); re-generate with `-w` only once
-   twsrt writes keys the release reads.
-2. `twsrt generate <target> --findings`: read the release notes for every sandbox setting a
-   finding of that target names. A changed default, a new switch or a changed meaning makes the
-   finding, or the translation behind it, stale.
-
-After upgrading srt, run `twsrt test`: it probes your policy against the installed srt
-([Sandbox probes](#sandbox-probes)). It runs under standalone srt only and does not exercise Claude
-Code's bundled sandbox, Codex or Copilot, so a release that changes their enforcement is noticed
-through step 2, not by a failing probe.
+it belongs to no control. Run `make reference` after any change to `controls.py` or
+`fidelity.CODES`. pi-mono has no generator yet; it runs under srt
+([pi-extensions/sandbox](https://github.com/sysid/pi-extensions/tree/main/packages/sandbox)).
 
 ## Adopting a vendor release
 
@@ -1659,18 +1524,3 @@ installs exactly that version. To move to a new version `<new>`:
    behaviour was verified (ADRs, probe pattern semantics) stay until re-verified.
 6. `twsrt test`, from a plain terminal and before the merge: enforcement probes against the new srt
    (see [Sandbox probes](#sandbox-probes)).
-
-## Scope and roadmap
-
-All supported agents ship a native OS sandbox (Claude Code: Seatbelt/bubblewrap, switched on by
-twsrt; Copilot CLI and JetBrains: local sandbox; Codex: always on). twsrt's core is compiling
-paths, hosts and secrets into each of them; the `commands` section is a per-agent supplement:
-
-- **Command rules:** Claude gets deny and ask; Copilot CLI gets deny flags (an `ask` becomes a
-  deny); Codex gets `forbidden` rules for out-of-sandbox requests; JetBrains gets none.
-- **Copilot** is compiled for its native sandbox in the CLI (`settings.json`) and JetBrains
-  (`github-copilot.xml`); the flag snippet carries command rules and secret removal, and the
-  flags-only mode under srt stays supported ([ADR 0009](adr/0009-copilot-native-sandbox.md)).
-- **pi-mono** runs under srt
-  ([pi-extensions/sandbox](https://github.com/sysid/pi-extensions/tree/main/packages/sandbox));
-  a native generator would follow [Extending twsrt](#extending-twsrt).

@@ -90,3 +90,20 @@ a project file can add rules and never remove one:
 - `--setting-sources project,local` verified interactively by Tom on 2026-10-02.
 - Settings-file root for `--settings FILE` = `dirname(FILE)`: Claude Code 2.1.288 binary, `o3t`
   (`flagSettings`).
+
+## Evidence
+
+Moved here from the reference on 2026-12-29. What the launch line relies on in Claude Code:
+
+| # | Claim | Source |
+|---|---|---|
+| 1 | Precedence: managed > command line (`--settings`) > local > project > user | documented, settings.md "Settings precedence" |
+| 2 | List keys (`permissions.deny`, `sandbox.filesystem.*`, `sandbox.network.allowedDomains`, …) are combined across scopes; a scope can add entries but never remove another scope's | documented, settings.md and sandboxing.md |
+| 3 | No setting subtracts an entry defined in another scope | no such mechanism found in the settings, permissions or sandboxing docs (searched 2026-10-02) |
+| 4 | `--setting-sources` takes a comma list of `user`, `project`, `local`; managed settings always load | documented, cli-reference.md |
+| 5 | `--setting-sources project,local --settings X` in an interactive session skips the user file and applies `X` | the docs do not say whether the flag applies to interactive sessions; verified by hand on 2026-10-02 |
+| 6 | User, project, local and managed settings files are watched and reloaded mid-session; a `--settings` file is not | documented, settings.md "When edits take effect"; watcher skips `flagSettings` (2.1.331 binary) |
+| 7 | `allowUnsandboxedCommands: false` from `--settings` makes the sandbox admin-required | documented, sandboxing.md (2.1.285 or later) |
+
+Claims 2 and 3 are why a project cannot drop a rule by layering a file on top: only not loading
+the global file works (claims 4 and 5).
