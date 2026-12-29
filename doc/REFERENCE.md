@@ -839,7 +839,9 @@ not support hook-driven `ask` decisions.
 `config.toml` fails generation and `diff` (`_reject_legacy_sandbox`). The same keys in a
 `[profiles.*]` table or any other Codex config layer, or `--sandbox` on the CLI, make Codex
 silently ignore `default_permissions`; `--disable network_proxy`, `-c features.network_proxy=false`
-or the key in another layer turn the proxy off. twsrt cannot see either and reports both as the
+or the key in another layer turn the proxy off. By Codex's source (0.180.0), a trusted project's
+`.codex/config.toml` can also replace `default_permissions`, or set `approvals_reviewer` so that a
+model approves escalations. twsrt cannot see any of these and reports them as the
 `unsupported` finding `posture-silent-deactivation` on every render
 ([SECURITY_CONCEPT §7.3](../SECURITY_CONCEPT.md#73-codex-profile-silent-deactivation)); run
 `codex doctor` after changing Codex config. Permission profiles are Beta and `.rules`

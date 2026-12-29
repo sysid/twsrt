@@ -28,9 +28,11 @@ TARGET = "codex"
 _PROFILE_NAME = "twsrt"
 SILENT_DEACTIVATION_WARNING = (
     "A legacy sandbox_mode setting or --sandbox flag in any other Codex "
-    "config layer silently disables the twsrt permission profile; twsrt "
-    "verifies only the managed config.toml. Run `codex doctor` after "
-    "changing other layers."
+    "config layer silently disables the twsrt permission profile. A trusted "
+    "project's .codex/config.toml can also replace default_permissions, or set "
+    "approvals_reviewer so that a model approves escalations. twsrt verifies "
+    "only the managed config.toml. Run `codex doctor` after changing other "
+    "layers."
 )
 NETWORK_PROXY_OVERRIDE_WARNING = (
     "`--disable network_proxy`, `-c features.network_proxy=false` or "

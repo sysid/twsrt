@@ -374,7 +374,11 @@ twsrt owns `features.network_proxy = true`, but `--disable network_proxy`,
 `-c features.network_proxy=false` or the key in another layer turn it off, and sandboxed commands
 then get unrestricted egress while `twsrt diff` reports no drift.
 
-Both are reported on every Codex render as the `unsupported` finding
+A trusted project's `.codex/config.toml` ranks above the user's file. By Codex's source (0.180.0)
+it can replace `default_permissions`, the profile's denies included, or set
+`approvals_reviewer = "auto_review"`, so that a model instead of the user approves escalations.
+
+All of these are reported on every Codex render as the `unsupported` finding
 `posture-silent-deactivation`. Mitigation: run `codex doctor` after changing any Codex config.
 
 ### 7.4 Symlinked deny paths (macOS)
