@@ -106,14 +106,15 @@ SRT_NESTED_GIT_HOOKS_WARNING = (
     "that runs unsandboxed"
 )
 
-# ADR 0013 (verified with codex 0.172.0 on macOS): Codex protects the whole
-# .git, but only directly under each writable root.
+# ADR 0013 (verified with codex 0.172.0 and 0.180.0 on macOS): Codex protects
+# the whole .git, but only directly under each writable root. A root inside
+# another root is protected since 0.178.0.
 CODEX_NESTED_GIT_HOOKS_WARNING = (
     "Codex makes .git read-only only directly under each writable root; "
-    "repositories below the launch directory or a write grant, the session's "
-    "repository when it lies inside another writable root such as /tmp or $TMPDIR, "
-    "a bare repository and a core.hooksPath directory stay writable, so a sandboxed "
-    "command can plant a hook that runs unsandboxed"
+    "repositories below the launch directory or a write grant, with Codex before "
+    "0.178.0 the session's repository when it lies inside another writable root "
+    "such as /tmp or $TMPDIR, a bare repository and a core.hooksPath directory stay "
+    "writable, so a sandboxed command can plant a hook that runs unsandboxed"
 )
 
 

@@ -488,13 +488,13 @@ plant a hook that runs unsandboxed at the user's next `git` command there:
 | A repository granted by a relative path other than `.`: it anchors at a launch directory unknown at compile time | yes | yes | yes |
 | A `.git/hooks` created after `generate` in a granted repository, or a repository cloned into a grant later, until the next `generate -w` (`twsrt diff` reports it) | yes | yes | no: Codex protects all of a root's `.git` itself |
 | Submodule git directories, `.git/modules/<name>/{config,hooks}`: denying `.git/modules` would break `git submodule update` | yes | yes | no |
-| The session's repository when it lies inside another writable root, such as `/tmp` or `$TMPDIR`: Codex then leaves its top-level `.git` writable (verified for `$TMPDIR`) | no | no | yes |
+| The session's repository when it lies inside another writable root, such as `/tmp` or `$TMPDIR`: Codex before 0.178.0 then leaves its top-level `.git` writable (verified for `$TMPDIR`: writable with 0.172.0, blocked with 0.180.0) | no | no | before 0.178.0 |
 | A bare repository: its `config` and `hooks` lie directly in it, where twsrt does not look | yes | yes | yes: Codex protects only a `.git` |
 | `.git/commondir` and a linked worktree's `.git` file: both point git at another git directory, whose `config` and `hooks` git then uses (gitrepository-layout(5), not probed) | yes; srt on Linux denies the launch directory's own `.git` file | yes | `commondir` no: Codex protects all of a root's `.git`; the worktree file is not probed |
 | A `core.hooksPath` directory | yes | yes | yes |
 
 Codex makes all of `.git` read-only, but only directly under each writable root (verified
-with codex 0.172.0 on macOS, ADR 0013). Claude and Codex report this as
+with codex 0.172.0 and 0.180.0 on macOS, ADR 0013). Claude and Codex report this as
 `posture-nested-git-hooks` on every run, because both always write the launch directory; srt
 reports it when the policy has a write grant, Copilot CLI and Copilot in JetBrains when the policy
 makes a directory writable. twsrt does not chase redirections file by file (`commondir`, a

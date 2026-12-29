@@ -689,6 +689,15 @@ class TestCodexTranslationTable:
         codes = {(code, fidelity) for code, fidelity, _ in _codes(policy())}
         assert ("posture-unconfined-tools", "unsupported") in codes
         assert ("posture-silent-deactivation", "unsupported") in codes
+    def test_nested_root_git_hooks_are_limited_to_codex_before_0_178(self) -> None:
+        """Codex 0.178.0 protects the .git of a root inside another root
+        (verified: writable with 0.172.0, blocked with 0.180.0)."""
+        (message,) = [
+            f.message
+            for f in CodexGenerator().findings(policy(), AppConfig())
+            if f.code == "posture-nested-git-hooks"
+        ]
+        assert "before 0.178.0" in message
 
     @pytest.mark.parametrize(
         "fragment",
