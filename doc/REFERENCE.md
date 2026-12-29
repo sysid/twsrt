@@ -29,8 +29,8 @@ the concepts; the threat model and rationale are in [SECURITY_CONCEPT.md](../SEC
 - [Diagnostic output](#diagnostic-output)
 - [Invariants](#invariants)
 - [Extending twsrt](#extending-twsrt)
-- [After an srt upgrade](#after-an-srt-upgrade)
 - [After an agent upgrade](#after-an-agent-upgrade)
+- [Adopting a vendor release](#adopting-a-vendor-release)
 - [Scope and roadmap](#scope-and-roadmap)
 
 ## Configuration
@@ -1551,40 +1551,9 @@ mode or feature, or a vendor gaining a capability, is additive in the same way.
 of every case whose generator reports it, or into `controls.UNCONTROLLED_CODES` with a reason if
 it belongs to no control. Run `make reference` after any change to `controls.py`.
 
-## After an srt upgrade
-
-srt ships no JSON schema, and twsrt hand-copies what it relies on: the srt key table
-`extensions.SRT_SCHEMA_KEYS` (source of the srt extension allowlist), the required lists the
-srt generator always emits (`filesystem.denyRead`/`denyWrite`/`allowWrite`,
-`network.allowedDomains`/`deniedDomains`), and plain-string path entries. srt strips unknown keys without a word, so drift
-goes unnoticed unless it is checked. The Makefile's `SRT_VERSION` pins the
-version all of this was checked against; `make install-srt` installs exactly
-that version. To move to a new version `<new>`, from a plain terminal:
-
-1. `make install-srt SRT_VERSION=<new>`.
-2. `make srt-schema-check SRT_VERSION=<new>`: first confirms the installed srt
-   is `<new>` (exit `2` otherwise), then compares top-level, `network.*` and
-   `filesystem.*` key names with `extensions.SRT_SCHEMA_KEYS` and fails on drift. Before adding
-   a key, read what it does in the diff of step 3: every key in the table is accepted in
-   `extensions.srt` unless `extensions.OWNED["srt"]` lists it. A key that can loosen what twsrt
-   renders (0.0.84's `filesystem.default`, `network.allowWrite`) goes into both, with a case in
-   `tests/lib/test_extensions.py`. Then add or remove the reported keys and bump the version in
-   the comment above the table.
-3. Diff `src/sandbox/sandbox-config.ts` between the old and new release tag of
-   [anthropics/sandbox-runtime](https://github.com/anthropics/sandbox-runtime),
-   because step 2 sees key names only. Look for keys that became required
-   (compare with the lists `srt.py` always emits), changed types, and new entry forms in
-   path or domain lists. 0.0.83 added `{"path": ..., "literal": true}` path
-   entries, which twsrt rejects with `must be a list of strings`.
-4. `grep -rn '0\.0\.<old>' src doc tests scripts README.md SECURITY_CONCEPT.md`:
-   update version pins that claim the current schema. Pins that cite where a
-   behaviour was verified (ADRs, probe pattern semantics) stay until re-verified.
-5. `twsrt test`: enforcement probes against the new srt (see
-   [Sandbox probes](#sandbox-probes)).
-6. Set `SRT_VERSION := <new>` in the Makefile; `make srt-schema-check` passes
-   without arguments again.
-
 ## After an agent upgrade
+
+For anyone who runs twsrt. Nothing here changes twsrt itself.
 
 Each generator encodes what one agent release does with a native setting; the findings and their
 messages state those assumptions. An agent release can change them silently. After upgrading
@@ -1595,18 +1564,57 @@ Claude Code, Codex, Copilot CLI or the Copilot JetBrains plugin:
    from the `policy.json` the last `-w` wrote, which no agent release causes. Check each `+`/`-`
    entry against the release notes before re-generating. If the release renamed or moved an owned
    key, `generate -w` writes the old key back: the next diff is clean, but the agent ignores that
-   key and its rule is not enforced. Teach the generator the new key first
-   ([Extending twsrt](#extending-twsrt)); re-generate with `-w` only once twsrt writes keys the
-   release reads.
+   key and its rule is not enforced. Then twsrt has to learn the new key first
+   ([Adopting a vendor release](#adopting-a-vendor-release)); re-generate with `-w` only once
+   twsrt writes keys the release reads.
 2. `twsrt generate <target> --findings`: read the release notes for every sandbox setting a
    finding of that target names. A changed default, a new switch or a changed meaning makes the
    finding, or the translation behind it, stale.
-3. `twsrt test` runs its probes under standalone srt only ([Sandbox probes](#sandbox-probes)).
-   It does not exercise Claude Code's bundled sandbox, Codex or Copilot, so a release that
-   changes their enforcement is noticed through step 2, not by a failing probe.
-4. A release that changes what a translation achieves is a changed cell in `controls.CASES`
-   plus the generator change that reports it: `tests/lib/test_matrix.py` stays red until both
-   agree. Then `make reference`.
+
+After upgrading srt, run `twsrt test`: it probes your policy against the installed srt
+([Sandbox probes](#sandbox-probes)). It runs under standalone srt only and does not exercise Claude
+Code's bundled sandbox, Codex or Copilot, so a release that changes their enforcement is noticed
+through step 2, not by a failing probe.
+
+## Adopting a vendor release
+
+For maintainers: how twsrt itself learns a new vendor release. Everything here happens on a branch,
+before twsrt is released.
+
+**An agent release** that changes what a translation achieves is a changed cell in
+`controls.CASES` plus the generator change that reports it: `tests/lib/test_matrix.py` stays red
+until both agree. Then `make reference`. A renamed or moved key is a generator change
+([Extending twsrt](#extending-twsrt)).
+
+**An srt release** always needs the checklist below. srt ships no JSON schema, and twsrt
+hand-copies what it relies on: the srt key table `extensions.SRT_SCHEMA_KEYS` (source of the srt
+extension allowlist), the required lists the srt generator always emits
+(`filesystem.denyRead`/`denyWrite`/`allowWrite`, `network.allowedDomains`/`deniedDomains`), and
+plain-string path entries. srt strips unknown keys without a word, so drift goes unnoticed unless
+it is checked. `extensions.SRT_SCHEMA_VERSION`, next to the table, is the version all of this was
+checked against, not the latest one. The Makefile reads it as `SRT_VERSION`, and `make install-srt`
+installs exactly that version. To move to a new version `<new>`:
+
+1. `make install-srt SRT_VERSION=<new>`, from a plain terminal: it changes the global npm install.
+2. `make srt-schema-check SRT_VERSION=<new>`: first confirms the installed srt
+   is `<new>` (exit `2` otherwise), then compares top-level, `network.*` and
+   `filesystem.*` key names with `extensions.SRT_SCHEMA_KEYS` and fails on drift. Before adding
+   a key, read what it does in the diff of step 3: every key in the table is accepted in
+   `extensions.srt` unless `extensions.OWNED["srt"]` lists it. A key that can loosen what twsrt
+   renders (0.0.84's `filesystem.default`, `network.allowWrite`) goes into both, with a case in
+   `tests/lib/test_extensions.py`. Then add or remove the reported keys.
+3. Diff `src/sandbox/sandbox-config.ts` between the old and new release tag of
+   [anthropics/sandbox-runtime](https://github.com/anthropics/sandbox-runtime),
+   because step 2 sees key names only. Look for keys that became required
+   (compare with the lists `srt.py` always emits), changed types, and new entry forms in
+   path or domain lists. 0.0.83 added `{"path": ..., "literal": true}` path
+   entries, which twsrt rejects with `must be a list of strings`.
+4. Set `SRT_SCHEMA_VERSION` to `<new>`; `make srt-schema-check` passes without arguments again.
+5. `grep -rn '0\.0\.<old>' src doc tests scripts README.md SECURITY_CONCEPT.md`:
+   update version pins that claim the current schema. Pins that cite where a
+   behaviour was verified (ADRs, probe pattern semantics) stay until re-verified.
+6. `twsrt test`, from a plain terminal and before the merge: enforcement probes against the new srt
+   (see [Sandbox probes](#sandbox-probes)).
 
 ## Scope and roadmap
 

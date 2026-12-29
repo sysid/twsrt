@@ -11,12 +11,17 @@ from __future__ import annotations
 
 from typing import Any
 
+# The srt release twsrt was checked against, not the latest one. Move it only
+# together with the table below, by the REFERENCE checklist "Adopting a vendor
+# release". The Makefile reads this line: keep it a plain string.
+SRT_SCHEMA_VERSION = "0.0.84"
+
 # Keys srt's config schema accepts, grouped as srt nests them; srt strips
 # anything else without a word. "enabled" is twsrt's own key.
 # ponytail: hand-copied from SandboxRuntimeConfigSchema in sandbox-runtime
-# 0.0.84 (dist/sandbox/sandbox-config.js); a newer srt key is reported until
-# added here. Refresh: `make srt-schema-check` (REFERENCE: After an srt upgrade).
-# Upgrade path: read the schema from the installed srt.
+# SRT_SCHEMA_VERSION (dist/sandbox/sandbox-config.js); a newer srt key is
+# reported until added here. Refresh: `make srt-schema-check` (REFERENCE:
+# Adopting a vendor release). Upgrade path: read the schema from the installed srt.
 SRT_SCHEMA_KEYS: dict[str, set[str]] = {
     "": {
         "default",

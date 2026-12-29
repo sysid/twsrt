@@ -5,9 +5,9 @@ VERSION = $(shell cat VERSION)
 app_root := $(CURDIR)
 pkg_src = $(app_root)/src/twsrt
 tests_src = $(app_root)/tests
-# The srt version doctor's key table and the docs are checked against. Bump it
-# only through the "After an srt upgrade" checklist in doc/REFERENCE.md.
-SRT_VERSION := 0.0.84
+# Not edited here: the pin is SRT_SCHEMA_VERSION, next to the key table it describes.
+# Override on the command line to try a new srt (doc/REFERENCE.md "Adopting a vendor release").
+SRT_VERSION := $(shell sed -n 's/^SRT_SCHEMA_VERSION = "\(.*\)"$$/\1/p' $(pkg_src)/lib/extensions.py)
 
 # Ordered deliberately: the gate runs BEFORE build, so a failure costs seconds.
 .PHONY: all

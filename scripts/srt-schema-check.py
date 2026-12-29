@@ -6,13 +6,13 @@ Run inside the project env (`make srt-schema-check`), not as a uv --script:
 it imports twsrt to read the table it checks.
 Usage: uv run python scripts/srt-schema-check.py [--pin VERSION]
 
---pin (the Makefile's SRT_VERSION) first checks that the installed srt is the
+--pin (the Makefile passes SRT_SCHEMA_VERSION) first checks that the installed srt is the
 pinned one: the key table claims that version, so a check against any other
 would bless or flag the wrong schema.
 
 ponytail: compares key names only. A changed type, a newly required key or a
 new entry form (e.g. 0.0.83's {path, literal} path entries) passes silently;
-the REFERENCE "After an srt upgrade" checklist covers those by hand.
+the REFERENCE "Adopting a vendor release" checklist covers those by hand.
 """
 
 import argparse

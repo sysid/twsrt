@@ -1,9 +1,12 @@
 """Tests for scripts/srt-schema-check.py, the srt schema drift check."""
 
 import importlib.util
+import subprocess
 from pathlib import Path
 
 import pytest
+
+from twsrt.lib.extensions import SRT_SCHEMA_VERSION
 
 SCRIPT = Path(__file__).parents[2] / "scripts" / "srt-schema-check.py"
 _spec = importlib.util.spec_from_file_location("srt_schema_check", SCRIPT)
@@ -89,6 +92,19 @@ def test_a_missing_node_binary_is_reported_and_exits_2(
 
     assert srt_schema_check.main() == 2
     assert "node not found" in capsys.readouterr().err
+
+
+def test_make_installs_the_srt_version_the_key_table_was_checked_against() -> None:
+    # The version is stated once, next to the table; the Makefile only reads it.
+    dry_run = subprocess.run(
+        ["make", "-n", "install-srt"],
+        cwd=SCRIPT.parents[1],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    assert f"@anthropic-ai/sandbox-runtime@{SRT_SCHEMA_VERSION}\n" in dry_run.stdout
 
 
 def test_the_installed_srt_matching_the_pin_is_no_mismatch() -> None:

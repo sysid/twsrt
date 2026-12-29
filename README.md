@@ -280,14 +280,16 @@ Rollback: `uv tool install 'twsrt==4.0.*'` and keep using the old config directo
 make test               # pytest with coverage
 make static-analysis    # ruff check, ruff format, ty
 make install            # uv tool install -e . plus shell completion
-make install-srt        # srt at the pinned SRT_VERSION
-make srt-schema-check   # installed srt = SRT_VERSION, the srt extension key table matches it
+make install-srt        # srt at the pinned SRT_SCHEMA_VERSION (src/twsrt/lib/extensions.py)
+make srt-schema-check   # installed srt = SRT_SCHEMA_VERSION, the srt extension key table matches it
 make reference          # regenerate the Controls and Translation table sections of doc/REFERENCE.md
 node scripts/diagrams.mjs   # re-render the README and wiki diagrams in doc/diagrams/
 ```
 
-After an srt upgrade follow [REFERENCE: After an srt upgrade](doc/REFERENCE.md#after-an-srt-upgrade);
-after an agent upgrade, [REFERENCE: After an agent upgrade](doc/REFERENCE.md#after-an-agent-upgrade).
+You upgraded an agent or srt on your machine:
+[REFERENCE: After an agent upgrade](doc/REFERENCE.md#after-an-agent-upgrade). You change twsrt to
+support a new vendor release:
+[REFERENCE: Adopting a vendor release](doc/REFERENCE.md#adopting-a-vendor-release).
 
 ### Releasing
 
