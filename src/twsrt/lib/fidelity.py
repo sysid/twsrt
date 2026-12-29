@@ -28,7 +28,7 @@ class Fidelity(Enum):
 CODES: dict[str, str] = {
     # filesystem
     "read-default-grants-only": "read.default allow: the target reads only its default grants",
-    "read-default-roots": "read.default deny emulated by denying ~ and reopening the launch directory",
+    "read-default-roots": "read.default deny emulated by denying `~` and reopening the launch directory",
     "read-default-workdir": "read.default deny emulated by blocking reads outside working directories",
     "path-glob-snapshot": "a bounded glob was expanded to the paths existing now",
     "path-glob-dropped": "a glob the target cannot express was dropped",
@@ -39,7 +39,7 @@ CODES: dict[str, str] = {
     "path-allow-skipped": "a grant the target cannot express was skipped",
     "path-deny-overrides-grant": "a grant equal to a deny was skipped; the deny wins",
     # network
-    "host-apex-split": "**.x was emitted as x plus *.x",
+    "host-apex-split": "`**.x` was emitted as `x` plus `*.x`",
     "host-deny-subdomains": "a denied host also denies its subdomains",
     "host-port-widened": "an allowed host:port applies to every port",
     "host-port-all-ports": "a denied host:port denies every port",
@@ -70,7 +70,7 @@ CODES: dict[str, str] = {
     "posture-software-checks": "in-process tools are checked in software only",
     "posture-fail-open": "fail-closed is not expressible in user scope",
     "posture-silent-deactivation": "another config layer can silently deactivate the profile",
-    "posture-nested-git-hooks": "git control files outside a granted repository's own .git stay writable",
+    "posture-nested-git-hooks": "git control files outside a granted repository's own `.git` stay writable",
     "posture-keychain-readable": "sandboxed commands can read macOS keychain items",
 }
 

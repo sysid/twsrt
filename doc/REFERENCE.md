@@ -226,28 +226,28 @@ theatre, **P1** closes a known leak, **P2** completeness and usability. Objectiv
 <!-- generated: controls -->
 | Control | Priority | Objectives | Kind | Best-practice default |
 |---|---|---|---|---|
-| `posture.enabled` | P0 | [O6](../SECURITY_CONCEPT.md#2-threat-model) | invariant | on |
-| `posture.fail-closed` | P0 | [O6](../SECURITY_CONCEPT.md#2-threat-model) | invariant | closed |
-| `posture.no-escape-hatch` | P0 | [O6](../SECURITY_CONCEPT.md#2-threat-model) | invariant | off |
-| `posture.persistence-paths` | P0 | [O3](../SECURITY_CONCEPT.md#2-threat-model), [O4](../SECURITY_CONCEPT.md#2-threat-model) | invariant | write-denied |
-| `posture.in-process-tools` | P0 | [O1](../SECURITY_CONCEPT.md#2-threat-model), [O2](../SECURITY_CONCEPT.md#2-threat-model) | invariant | mirrored |
-| `posture.keychain-off` | P1 | [O7](../SECURITY_CONCEPT.md#2-threat-model) | invariant | off |
-| `posture.confine-mcp-lsp-hooks` | P1 | [O1](../SECURITY_CONCEPT.md#2-threat-model), [O2](../SECURITY_CONCEPT.md#2-threat-model), [O3](../SECURITY_CONCEPT.md#2-threat-model) | invariant | on |
-| `filesystem.read.default` | P0 | [O1](../SECURITY_CONCEPT.md#2-threat-model) | tunable | explicit |
-| `filesystem.read.deny` | P0 | [O1](../SECURITY_CONCEPT.md#2-threat-model) | tunable | credential dirs |
+| `posture.enabled` | P0 | O6 | invariant | on |
+| `posture.fail-closed` | P0 | O6 | invariant | closed |
+| `posture.no-escape-hatch` | P0 | O6 | invariant | off |
+| `posture.persistence-paths` | P0 | O3, O4 | invariant | write-denied |
+| `posture.in-process-tools` | P0 | O1, O2 | invariant | mirrored |
+| `posture.keychain-off` | P1 | O7 | invariant | off |
+| `posture.confine-mcp-lsp-hooks` | P1 | O1, O2, O3 | invariant | on |
+| `filesystem.read.default` | P0 | O1 | tunable | explicit |
+| `filesystem.read.deny` | P0 | O1 | tunable | credential dirs |
 | `filesystem.read.allow` | P1 | — | tunable | — |
-| `filesystem.write.allow` | P0 | [O5](../SECURITY_CONCEPT.md#2-threat-model) | tunable | workspace + tmp |
-| `filesystem.write.deny` | P1 | [O3](../SECURITY_CONCEPT.md#2-threat-model), [O5](../SECURITY_CONCEPT.md#2-threat-model) | tunable | — |
-| `network.mode` | P0 | [O2](../SECURITY_CONCEPT.md#2-threat-model) | tunable | explicit |
-| `network.allow` | P0 | [O2](../SECURITY_CONCEPT.md#2-threat-model) | tunable | allowlist |
-| `network.deny` | P1 | [O2](../SECURITY_CONCEPT.md#2-threat-model) | tunable | — |
-| `network.localBinding` | P2 | [O7](../SECURITY_CONCEPT.md#2-threat-model) | tunable | off |
-| `network.unixSockets` | P2 | [O7](../SECURITY_CONCEPT.md#2-threat-model) | tunable | none |
-| `network.allUnixSockets` | P2 | [O7](../SECURITY_CONCEPT.md#2-threat-model) | tunable | off |
-| `commands.deny` | P1 | [O5](../SECURITY_CONCEPT.md#2-threat-model) | tunable | — |
-| `commands.ask` | P1 | [O5](../SECURITY_CONCEPT.md#2-threat-model) | tunable | push, publish, install |
-| `commands.allow` | P2 | [O6](../SECURITY_CONCEPT.md#2-threat-model) | tunable | — |
-| `credentials.envVars` | P0 | [O1](../SECURITY_CONCEPT.md#2-threat-model) | tunable | deny |
+| `filesystem.write.allow` | P0 | O5 | tunable | workspace + tmp |
+| `filesystem.write.deny` | P1 | O3, O5 | tunable | — |
+| `network.mode` | P0 | O2 | tunable | explicit |
+| `network.allow` | P0 | O2 | tunable | allowlist |
+| `network.deny` | P1 | O2 | tunable | — |
+| `network.localBinding` | P2 | O7 | tunable | off |
+| `network.unixSockets` | P2 | O7 | tunable | none |
+| `network.allUnixSockets` | P2 | O7 | tunable | off |
+| `commands.deny` | P1 | O5 | tunable | — |
+| `commands.ask` | P1 | O5 | tunable | push, publish, install |
+| `commands.allow` | P2 | O6 | tunable | — |
+| `credentials.envVars` | P0 | O1 | tunable | deny |
 <!-- end generated -->
 
 ## Translation table
@@ -257,69 +257,104 @@ the finding codes it reports ([Findings](#findings)), and where it differs, the 
 (target configuration or host OS). `n/a`: the control means nothing for the target. **gap**: twsrt
 neither provides the control nor reports its absence. Unless a cell names a setup, every target
 is configured (Copilot with `copilot_settings` and `copilot_output`, Codex with `codex_rules`)
-and the value holds on macOS and Linux.
+and the value holds on macOS and Linux. With `copilot_output` alone (flags only), srt enforces
+what Copilot is not given, so such a cell is `n/a` unless it says otherwise.
 
-The table is generated from `src/twsrt/lib/controls.py`, and `tests/lib/test_matrix.py` runs
+The tables are generated from `src/twsrt/lib/controls.py`, and `tests/lib/test_matrix.py` runs
 every generator on each row's fixture policy and fails when the findings differ from the cell.
 The native form is documentation only; golden fixtures pin the generated files.
 
 <!-- generated: translation-table -->
+
+### Posture
+
 | Control | Shape | srt | Claude Code | Codex | Copilot CLI | Copilot JetBrains |
 |---|---|---|---|---|---|---|
-| `posture.enabled` | fixed | exact → srt is the sandbox | exact → `sandbox.enabled: true` | unsupported → profile with `sandbox_mode`; network proxy feature on (`posture-silent-deactivation`): another config layer can switch the profile or the proxy off | exact → `sandbox.enabled: true`; flags only (no `copilot_settings`): n/a: srt enforces it | exact → sandbox enabled |
-| `posture.fail-closed` | fixed | exact → srt refuses to run without its backend | exact → `sandbox.failIfUnavailable: true` | exact → fails closed by default | unsupported (`posture-fail-open`): `failIfUnavailable` is managed scope only; flags only (no `copilot_settings`): n/a: srt enforces it | unsupported (`posture-fail-open`): `failIfUnavailable` is managed scope only |
-| `posture.no-escape-hatch` | fixed | exact → no escape hatch | exact → `sandbox.allowUnsandboxedCommands: false` | exact → `.rules` only `forbidden`, never `allow` | exact → `sandbox.allowBypass: false`; flags only (no `copilot_settings`): n/a: srt enforces it | exact → bypass off |
-| `posture.persistence-paths` | git control files of repositories the agent can write | unsupported → granted repositories' `.git/config`, `.git/hooks` write-denied (`posture-nested-git-hooks`): ADR 0013; repositories below a grant stay writable | unsupported → as srt (`posture-nested-git-hooks`): ADR 0013 | unsupported → `.git` read-only directly under each writable root (`posture-nested-git-hooks`): ADR 0013 | unsupported → `readonlyPaths` for granted repositories' git control files (`posture-nested-git-hooks`): ADR 0013; flags only (no `copilot_settings`): n/a: srt enforces it | unsupported → as Copilot (`posture-nested-git-hooks`): ADR 0013 |
+| `posture.enabled` | fixed | exact → srt is the sandbox | exact → `sandbox.enabled: true` | unsupported → profile with `sandbox_mode`; network proxy feature on (`posture-silent-deactivation`): another config layer can switch the profile or the proxy off | exact → `sandbox.enabled: true` | exact → sandbox enabled |
+| `posture.fail-closed` | fixed | exact → srt refuses to run without its backend | exact → `sandbox.failIfUnavailable: true` | exact → fails closed by default | unsupported (`posture-fail-open`): `failIfUnavailable` is managed scope only | unsupported (`posture-fail-open`): `failIfUnavailable` is managed scope only |
+| `posture.no-escape-hatch` | fixed | exact → no escape hatch | exact → `sandbox.allowUnsandboxedCommands: false` | exact → `.rules` only `forbidden`, never `allow` | exact → `sandbox.allowBypass: false` | exact → bypass off |
+| `posture.persistence-paths` | git control files of repositories the agent can write | unsupported → granted repositories' `.git/config`, `.git/hooks` write-denied (`posture-nested-git-hooks`): ADR 0013; repositories below a grant stay writable | unsupported → as srt (`posture-nested-git-hooks`): ADR 0013 | unsupported → `.git` read-only directly under each writable root (`posture-nested-git-hooks`): ADR 0013 | unsupported → `readonlyPaths` for granted repositories' git control files (`posture-nested-git-hooks`): ADR 0013 | unsupported → as Copilot (`posture-nested-git-hooks`): ADR 0013 |
 | `posture.persistence-paths` | twsrt's own policy files | exact → write-denied in every compile: ADR 0008 | exact → as srt: ADR 0008 | exact → as srt: ADR 0008 | exact → as srt: ADR 0008 | exact → as srt: ADR 0008 |
-| `posture.persistence-paths` | the agent's own configuration file | exact → srt settings are a policy file: ADR 0008 | exact → Claude Code's sandbox write-protects its settings files and most of `~/.claude` regardless of `allowWrite` | **gap**: Codex protects `.codex` only directly under a writable root; a grant on a parent of `~` leaves config.toml and the rules file writable; twsrt does not write-deny them and no finding says so | exact → `settings.json` in `readonlyPaths`; flags only (no `copilot_settings`): n/a: srt enforces it | exact → each `github-copilot.xml` in `sandboxReadonlyPaths` |
+| `posture.persistence-paths` | the agent's own configuration file | exact → srt settings are a policy file: ADR 0008 | exact → Claude Code's sandbox write-protects its settings files and most of `~/.claude` regardless of `allowWrite` | **gap**: Codex protects `.codex` only directly under a writable root; a grant on a parent of `~` leaves config.toml and the rules file writable; twsrt does not write-deny them and no finding says so | exact → `settings.json` in `readonlyPaths` | exact → each `github-copilot.xml` in `sandboxReadonlyPaths` |
 | `posture.in-process-tools` | built-in file and fetch tools | n/a: srt runs commands only | exact → `Read()`, `Edit()`, `WebFetch()` permission rules mirror the policy: checked by Claude Code in software (ADR 0002) | **gap** → file tools confined by the sandbox: web search runs outside the sandbox and no finding says so | unsupported → built-in tools follow the sandbox policy in software (`posture-software-checks`); flags only (no `copilot_settings`): exact → `--deny-tool`, `--deny-url` | unsupported → software checks; web fetch not restricted (`posture-software-checks`, `posture-unconfined-tools`) |
-| `posture.keychain-off` | macOS keychain items | on macOS: unsupported (`posture-keychain-readable`): the profile always allows the keychain service; on Linux: n/a: no macOS keychain; Linux secret services not assessed | on macOS: unsupported (`posture-keychain-readable`): runs on the srt profile; on Linux: n/a: no macOS keychain; Linux secret services not assessed | on macOS: unsupported (`posture-keychain-readable`): readable whenever network is enabled, which twsrt always emits; on Linux: n/a: no macOS keychain; Linux secret services not assessed | exact → `sandbox.userPolicy.seatbelt.keychainAccess: false`; flags only (no `copilot_settings`): n/a: srt's keychain posture applies | exact → `sandboxKeychainAccess: false` |
+| `posture.keychain-off` | macOS keychain items | on macOS: unsupported (`posture-keychain-readable`): the profile always allows the keychain service; on Linux: n/a (note 1) | on macOS: unsupported (`posture-keychain-readable`): runs on the srt profile; on Linux: n/a (note 1) | on macOS: unsupported (`posture-keychain-readable`): readable whenever network is enabled, which twsrt always emits; on Linux: n/a (note 1) | exact → `sandbox.userPolicy.seatbelt.keychainAccess: false`; flags only (no `copilot_settings`): n/a: srt's keychain posture applies | exact → `sandboxKeychainAccess: false` |
 | `posture.confine-mcp-lsp-hooks` | MCP servers, LSP servers, hooks | n/a: srt runs commands only | unsupported (`posture-unconfined-tools`): MCP servers and hooks run outside the sandbox | unsupported (`posture-unconfined-tools`): MCP servers and hooks run outside the sandbox | exact → `sandboxMcpServers`, `sandboxLspServers`, `sandboxExtensions`; flags only (no `copilot_settings`): n/a: srt confines what it launches | unsupported (`posture-unconfined-tools`): no LSP or extension sandbox switch |
-| `filesystem.read.default` | `allow` | exact | exact | exact → `:workspace` base | lossy-safe → default grants only (`read-default-grants-only`); flags only (no `copilot_settings`): n/a: srt enforces it | lossy-safe → default grants only (`read-default-grants-only`) |
-| `filesystem.read.default` | `deny` | approx → `denyRead` `~` + `allowRead` `.` and `read.allow` (`read-default-roots`): paths outside `~` stay readable | approx → `permissions.blockReadsOutsideWorkingDirectories` + `allowRead` (`read-default-workdir`): sandboxed commands escape the block when the start directory's path holds `*`, `?` or `[`, under `allowManagedReadPathsOnly`, or with the filesystem sandbox disabled | exact → `":root" = "deny"` + `":minimal" = "read"` | exact → native model; flags only (no `copilot_settings`): n/a: srt enforces it | exact → native model |
-| `filesystem.read.deny` | literal path | exact → `denyRead` + `denyWrite` | exact → `Read`/`Edit` deny | exact → `deny` | exact → `deniedPaths`; flags only (no `copilot_settings`): n/a: srt enforces it | exact → `deniedPaths` |
-| `filesystem.read.deny` | relative path | exact | exact | exact | exact → `deniedPaths`, anchored at the session cwd; flags only (no `copilot_settings`): n/a: srt enforces it | **lossy-unsafe** → dropped (`path-relative-dropped`) |
-| `filesystem.read.deny` | glob without `**` below a literal directory | on macOS: exact; on Linux: **gap**: the sandbox on Linux expands it when each command starts and skips its implied write deny; twsrt reports neither | on macOS: exact → rule; on Linux: **gap**: the sandbox on Linux expands it when each command starts and skips its implied write deny; twsrt reports neither | approx → snapshot (`path-glob-snapshot`) | approx → expanded per launch (`path-glob-per-launch`); flags only (no `copilot_settings`): n/a: srt enforces it | approx → snapshot (`path-glob-snapshot`) |
-| `filesystem.read.deny` | glob with `**` below a literal directory | on macOS: exact; on Linux: **gap**: the sandbox on Linux expands it when each command starts and skips its implied write deny; twsrt reports neither | on macOS: exact → rule; on Linux: **gap**: the sandbox on Linux expands it when each command starts and skips its implied write deny; twsrt reports neither | approx → snapshot (`path-glob-snapshot`) | approx → expanded per launch (`path-glob-per-launch`); flags only (no `copilot_settings`): n/a: srt enforces it | **lossy-unsafe** → dropped (`path-glob-dropped`): JetBrains paths take no `**` |
-| `filesystem.read.deny` | glob with no literal below `/` or `~` | on macOS: exact; on Linux: **gap**: the sandbox on Linux skips `/**/x`, walks all of `~` for `~/**/x` when each command starts, and skips the implied write deny; twsrt reports none of it | on macOS: exact → rule; on Linux: **gap**: the sandbox on Linux skips `/**/x`, walks all of `~` for `~/**/x` when each command starts, and skips the implied write deny; twsrt reports none of it | approx → snapshot (`path-glob-snapshot`): on Linux Codex then stops every command, which the class does not say | **lossy-unsafe** → dropped (`path-glob-dropped`): Copilot would refuse every command; flags only (no `copilot_settings`): n/a: srt enforces it | **lossy-unsafe** → dropped (`path-glob-dropped`) |
-| `filesystem.read.deny` | relative glob | on macOS: exact; on Linux: **gap**: the sandbox on Linux expands it when each command starts and skips its implied write deny; twsrt reports neither | on macOS: exact → rule; on Linux: **gap**: the sandbox on Linux expands it when each command starts and skips its implied write deny; twsrt reports neither | approx (`path-glob-snapshot`) | approx → expanded per launch (`path-glob-per-launch`); flags only (no `copilot_settings`): n/a: srt enforces it | **lossy-unsafe** → dropped (`path-glob-dropped`) |
-| `filesystem.read.allow` | grant outside any deny | exact → `allowRead` | exact → `allowRead` | exact → `read` | exact → `readonlyPaths`; flags only (no `copilot_settings`): n/a: srt enforces it | exact → `readonlyPaths` |
-| `filesystem.read.allow` | relative grant | exact → `allowRead` | lossy-safe → dropped (`path-relative-dropped`): Claude anchors it at the settings root | exact → `read` | exact → `readonlyPaths`; flags only (no `copilot_settings`): n/a: srt enforces it | lossy-safe → skipped (`path-allow-skipped`) |
-| `filesystem.read.allow` | grant inside a deny | exact → `allowRead` | exact → `allowRead` | exact → more specific wins | lossy-safe → dropped; the deny wins (`read-carve-out-dropped`); flags only (no `copilot_settings`): n/a: srt enforces it | lossy-safe → dropped; the deny wins (`read-carve-out-dropped`) |
-| `filesystem.read.allow` | glob other than a bounded prefix | exact → `allowRead` | exact → `allowRead` | exact → `read` | lossy-safe → dropped (`path-glob-dropped`); flags only (no `copilot_settings`): n/a: srt enforces it | lossy-safe → dropped (`path-glob-dropped`) |
-| `filesystem.write.allow` | absolute path | exact → `allowWrite` | exact → `Edit` allow (ADR 0002) | exact → workspace root | exact → `readwritePaths`; flags only (no `copilot_settings`): n/a: srt enforces it | exact → `readwritePaths` |
-| `filesystem.write.allow` | relative path | exact → `allowWrite` | exact → `Edit` allow, anchored at the launch cwd | exact → `write` | exact → `readwritePaths`; flags only (no `copilot_settings`): n/a: srt enforces it | lossy-safe → skipped (`path-allow-skipped`) |
-| `filesystem.write.allow` | `~/` | exact → `allowWrite` | exact → `Edit` allow | lossy-safe → skipped (`path-allow-skipped`) | exact → `readwritePaths`; flags only (no `copilot_settings`): n/a: srt enforces it | exact → `readwritePaths` |
-| `filesystem.write.allow` | `/` | exact → `allowWrite` | exact → `Edit` allow | lossy-safe → skipped (`path-allow-skipped`) | exact → `readwritePaths`; flags only (no `copilot_settings`): n/a: srt enforces it | exact → `readwritePaths` |
-| `filesystem.write.allow` | glob | on macOS: exact → `allowWrite`; on Linux: **gap**: the sandbox on Linux skips a write glob; twsrt reports nothing | on macOS: exact → `Edit` allow; on Linux: **gap**: the sandbox on Linux skips a write glob; twsrt reports nothing | lossy-safe → skipped (`path-allow-skipped`) | lossy-safe → dropped (`path-glob-dropped`); flags only (no `copilot_settings`): n/a: srt enforces it | lossy-safe → dropped (`path-glob-dropped`) |
-| `filesystem.write.allow` | covered by a write deny (`P` and `P/**`) | exact | exact | lossy-safe → grant kept; the deny glob becomes `deny` (`write-deny-glob-widened`) | lossy-safe → skipped (`path-deny-overrides-grant`); flags only (no `copilot_settings`): n/a: srt enforces it | lossy-safe → skipped (`path-deny-overrides-grant`) |
-| `filesystem.write.allow` | covered by a literal write deny (`P/**` and `P`) | exact | exact | lossy-safe → workspace root skipped; the deny wins (`path-deny-overrides-grant`) | lossy-safe → skipped (`path-deny-overrides-grant`); flags only (no `copilot_settings`): n/a: srt enforces it | lossy-safe → skipped (`path-deny-overrides-grant`) |
-| `filesystem.write.deny` | literal path | exact → `denyWrite` | exact → `Edit` deny | exact → `read` | exact → `readonlyPaths`; flags only (no `copilot_settings`): n/a: srt enforces it | exact → `readonlyPaths` |
-| `filesystem.write.deny` | relative path | exact → `denyWrite` | exact → `Edit` deny | exact → `read` | exact → `readonlyPaths`; flags only (no `copilot_settings`): n/a: srt enforces it | **lossy-unsafe** → dropped (`path-relative-dropped`) |
-| `filesystem.write.deny` | glob without `**` below a literal directory | on macOS: exact; on Linux: **gap**: the sandbox on Linux skips a write glob; twsrt reports nothing | on macOS: exact → rule; on Linux: **gap**: the sandbox on Linux skips a write glob; twsrt reports nothing | lossy-safe → becomes `deny` (`write-deny-glob-widened`) | approx → snapshot (`path-glob-snapshot`); flags only (no `copilot_settings`): n/a: srt enforces it | approx → snapshot (`path-glob-snapshot`) |
-| `filesystem.write.deny` | glob with `**` below a literal directory | on macOS: exact; on Linux: **gap**: the sandbox on Linux skips a write glob; twsrt reports nothing | on macOS: exact → rule; on Linux: **gap**: the sandbox on Linux skips a write glob; twsrt reports nothing | lossy-safe → becomes `deny` (`write-deny-glob-widened`) | **lossy-unsafe** → dropped (`path-glob-dropped`): Copilot ignores globs outside its denied list; flags only (no `copilot_settings`): n/a: srt enforces it | **lossy-unsafe** → dropped (`path-glob-dropped`) |
-| `filesystem.write.deny` | glob with no literal below `/` or `~` | on macOS: exact; on Linux: **gap**: the sandbox on Linux skips a write glob; twsrt reports nothing | on macOS: exact → rule; on Linux: **gap**: the sandbox on Linux skips a write glob; twsrt reports nothing | lossy-safe → becomes `deny` (`write-deny-glob-widened`) | **lossy-unsafe** → dropped (`path-glob-dropped`); flags only (no `copilot_settings`): n/a: srt enforces it | **lossy-unsafe** → dropped (`path-glob-dropped`) |
-| `filesystem.write.deny` | relative glob | on macOS: exact; on Linux: **gap**: the sandbox on Linux skips a write glob; twsrt reports nothing | on macOS: exact → rule; on Linux: **gap**: the sandbox on Linux skips a write glob; twsrt reports nothing | lossy-safe → becomes `deny` (`write-deny-glob-widened`) | **lossy-unsafe** → dropped (`path-glob-dropped`): Copilot ignores globs outside its denied list; flags only (no `copilot_settings`): n/a: srt enforces it | **lossy-unsafe** → dropped (`path-glob-dropped`) |
-| `network.mode` | `off` | exact → empty `allowedDomains` | exact → `strictAllowlist`, empty list | exact → proxy on, empty `domains` | exact → `allowOutbound: false`; flags only (no `copilot_settings`): n/a: srt enforces it | exact → `allowOutbound: false` |
-| `network.mode` | `allowlist` | exact | exact | exact → proxy on | exact → non-empty `allowedHosts`; flags only (no `copilot_settings`): n/a: srt enforces it | exact → non-empty `allowedHosts` |
-| `network.allow` | exact host or `*.x` | exact | exact | exact | exact; flags only (no `copilot_settings`): n/a: srt enforces it | exact |
-| `network.allow` | `**.x` | approx → `x` + `*.x` (`host-apex-split`) | approx → `x` + `*.x` (`host-apex-split`) | exact | approx → `x` + `*.x` (`host-apex-split`); flags only (no `copilot_settings`): n/a: srt enforces it | approx → `x` + `*.x` (`host-apex-split`) |
-| `network.allow` | host with `:port` | exact | exact | **lossy-unsafe** → port stripped (`host-port-widened`) | **lossy-unsafe** → port stripped (`host-port-widened`); flags only (no `copilot_settings`): n/a: srt enforces it | **lossy-unsafe** → port stripped (`host-port-widened`) |
-| `network.allow` | CIDR range | lossy-safe → dropped (`cidr-allow-dropped`) | lossy-safe → dropped (`cidr-allow-dropped`) | lossy-safe → dropped (`cidr-allow-dropped`) | exact; flags only (no `copilot_settings`): n/a: srt enforces it | exact |
-| `network.deny` | exact host | exact | exact | exact | lossy-safe → also blocks subdomains (`host-deny-subdomains`); flags only (no `copilot_settings`): n/a: srt enforces it | lossy-safe → also blocks subdomains (`host-deny-subdomains`) |
-| `network.deny` | host with `:port` | exact | exact | lossy-safe → all ports (`host-port-all-ports`) | lossy-safe → all ports, also subdomains (`host-port-all-ports`, `host-deny-subdomains`); flags only (no `copilot_settings`): n/a: srt enforces it | lossy-safe → all ports, also subdomains (`host-port-all-ports`, `host-deny-subdomains`) |
-| `network.deny` | CIDR range | **lossy-unsafe** → dropped (`cidr-deny-dropped`) | **lossy-unsafe** → dropped (`cidr-deny-dropped`) | **lossy-unsafe** → dropped (`cidr-deny-dropped`) | exact; flags only (no `copilot_settings`): n/a: srt enforces it | exact |
-| `network.localBinding` | `true` | exact → `allowLocalBinding` | approx → macOS only (`local-binding-macos-only`) | lossy-safe → skipped (`local-binding-skipped`) | **lossy-unsafe** → `allowLocalNetwork` (`local-binding-widened`): also permits connecting; flags only (no `copilot_settings`): n/a: srt enforces it | **lossy-unsafe** → `allowLocalNetwork` (`local-binding-widened`): also permits connecting |
-| `network.unixSockets` | absolute socket path | exact | approx → macOS paths; Linux all or none (`unix-socket-platform`) | exact → absolute files | lossy-safe → skipped (`unix-socket-skipped`); flags only (no `copilot_settings`): n/a: srt enforces it | lossy-safe → skipped (`unix-socket-skipped`) |
-| `network.unixSockets` | relative socket path | exact | approx (`unix-socket-platform`) | lossy-safe → skipped (`unix-socket-skipped`) | lossy-safe → skipped (`unix-socket-skipped`); flags only (no `copilot_settings`): n/a: srt enforces it | lossy-safe → skipped (`unix-socket-skipped`) |
-| `network.unixSockets` | socket directory | exact | approx (`unix-socket-platform`) | lossy-safe → skipped (`unix-socket-skipped`): Codex takes exact socket files only | lossy-safe → skipped (`unix-socket-skipped`); flags only (no `copilot_settings`): n/a: srt enforces it | lossy-safe → skipped (`unix-socket-skipped`) |
-| `network.allUnixSockets` | `true` | exact | approx (`unix-socket-platform`) | exact → `dangerously_allow_all_unix_sockets` | lossy-safe → skipped (`unix-socket-skipped`); flags only (no `copilot_settings`): n/a: srt enforces it | lossy-safe → skipped (`unix-socket-skipped`) |
+
+Notes:
+
+1. no macOS keychain; Linux secret services not assessed
+
+### Filesystem
+
+| Control | Shape | srt | Claude Code | Codex | Copilot CLI | Copilot JetBrains |
+|---|---|---|---|---|---|---|
+| `filesystem.read.default` | `allow` | exact | exact | exact → `:workspace` base | lossy-safe → default grants only (`read-default-grants-only`) | lossy-safe → default grants only (`read-default-grants-only`) |
+| `filesystem.read.default` | `deny` | approx → `denyRead` `~` + `allowRead` `.` and `read.allow` (`read-default-roots`): paths outside `~` stay readable | approx → `permissions.blockReadsOutsideWorkingDirectories` + `allowRead` (`read-default-workdir`): sandboxed commands escape the block when the start directory's path holds `*`, `?` or `[`, under `allowManagedReadPathsOnly`, or with the filesystem sandbox disabled | exact → `":root" = "deny"` + `":minimal" = "read"` | exact → native model | exact → native model |
+| `filesystem.read.deny` | literal path | exact → `denyRead` + `denyWrite` | exact → `Read`/`Edit` deny | exact → `deny` | exact → `deniedPaths` | exact → `deniedPaths` |
+| `filesystem.read.deny` | relative path | exact | exact | exact | exact → `deniedPaths`, anchored at the session cwd | **lossy-unsafe** → dropped (`path-relative-dropped`) |
+| `filesystem.read.deny` | glob without `**` below a literal directory | on macOS: exact; on Linux: **gap** (note 1) | on macOS: exact → rule; on Linux: **gap** (note 1) | approx → snapshot (`path-glob-snapshot`) | approx → expanded per launch (`path-glob-per-launch`) | approx → snapshot (`path-glob-snapshot`) |
+| `filesystem.read.deny` | glob with `**` below a literal directory | on macOS: exact; on Linux: **gap** (note 1) | on macOS: exact → rule; on Linux: **gap** (note 1) | approx → snapshot (`path-glob-snapshot`) | approx → expanded per launch (`path-glob-per-launch`) | **lossy-unsafe** → dropped (`path-glob-dropped`): JetBrains paths take no `**` |
+| `filesystem.read.deny` | glob with no literal below `/` or `~` | on macOS: exact; on Linux: **gap** (note 2) | on macOS: exact → rule; on Linux: **gap** (note 2) | approx → snapshot (`path-glob-snapshot`): on Linux Codex then stops every command, which the class does not say | **lossy-unsafe** → dropped (`path-glob-dropped`): Copilot would refuse every command | **lossy-unsafe** → dropped (`path-glob-dropped`) |
+| `filesystem.read.deny` | relative glob | on macOS: exact; on Linux: **gap** (note 1) | on macOS: exact → rule; on Linux: **gap** (note 1) | approx (`path-glob-snapshot`) | approx → expanded per launch (`path-glob-per-launch`) | **lossy-unsafe** → dropped (`path-glob-dropped`) |
+| `filesystem.read.allow` | grant outside any deny | exact → `allowRead` | exact → `allowRead` | exact → `read` | exact → `readonlyPaths` | exact → `readonlyPaths` |
+| `filesystem.read.allow` | relative grant | exact → `allowRead` | lossy-safe → dropped (`path-relative-dropped`): Claude anchors it at the settings root | exact → `read` | exact → `readonlyPaths` | lossy-safe → skipped (`path-allow-skipped`) |
+| `filesystem.read.allow` | grant inside a deny | exact → `allowRead` | exact → `allowRead` | exact → more specific wins | lossy-safe → dropped; the deny wins (`read-carve-out-dropped`) | lossy-safe → dropped; the deny wins (`read-carve-out-dropped`) |
+| `filesystem.read.allow` | glob other than a bounded prefix | exact → `allowRead` | exact → `allowRead` | exact → `read` | lossy-safe → dropped (`path-glob-dropped`) | lossy-safe → dropped (`path-glob-dropped`) |
+| `filesystem.write.allow` | absolute path | exact → `allowWrite` | exact → `Edit` allow (ADR 0002) | exact → workspace root | exact → `readwritePaths` | exact → `readwritePaths` |
+| `filesystem.write.allow` | relative path | exact → `allowWrite` | exact → `Edit` allow, anchored at the launch cwd | exact → `write` | exact → `readwritePaths` | lossy-safe → skipped (`path-allow-skipped`) |
+| `filesystem.write.allow` | `~/` | exact → `allowWrite` | exact → `Edit` allow | lossy-safe → skipped (`path-allow-skipped`) | exact → `readwritePaths` | exact → `readwritePaths` |
+| `filesystem.write.allow` | `/` | exact → `allowWrite` | exact → `Edit` allow | lossy-safe → skipped (`path-allow-skipped`) | exact → `readwritePaths` | exact → `readwritePaths` |
+| `filesystem.write.allow` | glob | on macOS: exact → `allowWrite`; on Linux: **gap** (note 3) | on macOS: exact → `Edit` allow; on Linux: **gap** (note 3) | lossy-safe → skipped (`path-allow-skipped`) | lossy-safe → dropped (`path-glob-dropped`) | lossy-safe → dropped (`path-glob-dropped`) |
+| `filesystem.write.allow` | covered by a write deny (`P` and `P/**`) | exact | exact | lossy-safe → grant kept; the deny glob becomes `deny` (`write-deny-glob-widened`) | lossy-safe → skipped (`path-deny-overrides-grant`) | lossy-safe → skipped (`path-deny-overrides-grant`) |
+| `filesystem.write.allow` | covered by a literal write deny (`P/**` and `P`) | exact | exact | lossy-safe → workspace root skipped; the deny wins (`path-deny-overrides-grant`) | lossy-safe → skipped (`path-deny-overrides-grant`) | lossy-safe → skipped (`path-deny-overrides-grant`) |
+| `filesystem.write.deny` | literal path | exact → `denyWrite` | exact → `Edit` deny | exact → `read` | exact → `readonlyPaths` | exact → `readonlyPaths` |
+| `filesystem.write.deny` | relative path | exact → `denyWrite` | exact → `Edit` deny | exact → `read` | exact → `readonlyPaths` | **lossy-unsafe** → dropped (`path-relative-dropped`) |
+| `filesystem.write.deny` | glob without `**` below a literal directory | on macOS: exact; on Linux: **gap** (note 3) | on macOS: exact → rule; on Linux: **gap** (note 3) | lossy-safe → becomes `deny` (`write-deny-glob-widened`) | approx → snapshot (`path-glob-snapshot`) | approx → snapshot (`path-glob-snapshot`) |
+| `filesystem.write.deny` | glob with `**` below a literal directory | on macOS: exact; on Linux: **gap** (note 3) | on macOS: exact → rule; on Linux: **gap** (note 3) | lossy-safe → becomes `deny` (`write-deny-glob-widened`) | **lossy-unsafe** → dropped (`path-glob-dropped`): Copilot ignores globs outside its denied list | **lossy-unsafe** → dropped (`path-glob-dropped`) |
+| `filesystem.write.deny` | glob with no literal below `/` or `~` | on macOS: exact; on Linux: **gap** (note 3) | on macOS: exact → rule; on Linux: **gap** (note 3) | lossy-safe → becomes `deny` (`write-deny-glob-widened`) | **lossy-unsafe** → dropped (`path-glob-dropped`) | **lossy-unsafe** → dropped (`path-glob-dropped`) |
+| `filesystem.write.deny` | relative glob | on macOS: exact; on Linux: **gap** (note 3) | on macOS: exact → rule; on Linux: **gap** (note 3) | lossy-safe → becomes `deny` (`write-deny-glob-widened`) | **lossy-unsafe** → dropped (`path-glob-dropped`): Copilot ignores globs outside its denied list | **lossy-unsafe** → dropped (`path-glob-dropped`) |
+
+Notes:
+
+1. the sandbox on Linux expands it when each command starts and skips its implied write deny; twsrt reports neither
+2. the sandbox on Linux skips `/**/x`, walks all of `~` for `~/**/x` when each command starts, and skips the implied write deny; twsrt reports none of it
+3. the sandbox on Linux skips a write glob; twsrt reports nothing
+
+### Network
+
+| Control | Shape | srt | Claude Code | Codex | Copilot CLI | Copilot JetBrains |
+|---|---|---|---|---|---|---|
+| `network.mode` | `off` | exact → empty `allowedDomains` | exact → `strictAllowlist`, empty list | exact → proxy on, empty `domains` | exact → `allowOutbound: false` | exact → `allowOutbound: false` |
+| `network.mode` | `allowlist` | exact | exact | exact → proxy on | exact → non-empty `allowedHosts` | exact → non-empty `allowedHosts` |
+| `network.allow` | exact host or `*.x` | exact | exact | exact | exact | exact |
+| `network.allow` | `**.x` | approx → `x` + `*.x` (`host-apex-split`) | approx → `x` + `*.x` (`host-apex-split`) | exact | approx → `x` + `*.x` (`host-apex-split`) | approx → `x` + `*.x` (`host-apex-split`) |
+| `network.allow` | host with `:port` | exact | exact | **lossy-unsafe** → port stripped (`host-port-widened`) | **lossy-unsafe** → port stripped (`host-port-widened`) | **lossy-unsafe** → port stripped (`host-port-widened`) |
+| `network.allow` | CIDR range | lossy-safe → dropped (`cidr-allow-dropped`) | lossy-safe → dropped (`cidr-allow-dropped`) | lossy-safe → dropped (`cidr-allow-dropped`) | exact | exact |
+| `network.deny` | exact host | exact | exact | exact | lossy-safe → also blocks subdomains (`host-deny-subdomains`) | lossy-safe → also blocks subdomains (`host-deny-subdomains`) |
+| `network.deny` | host with `:port` | exact | exact | lossy-safe → all ports (`host-port-all-ports`) | lossy-safe → all ports, also subdomains (`host-port-all-ports`, `host-deny-subdomains`) | lossy-safe → all ports, also subdomains (`host-port-all-ports`, `host-deny-subdomains`) |
+| `network.deny` | CIDR range | **lossy-unsafe** → dropped (`cidr-deny-dropped`) | **lossy-unsafe** → dropped (`cidr-deny-dropped`) | **lossy-unsafe** → dropped (`cidr-deny-dropped`) | exact | exact |
+| `network.localBinding` | `true` | exact → `allowLocalBinding` | approx → macOS only (`local-binding-macos-only`) | lossy-safe → skipped (`local-binding-skipped`) | **lossy-unsafe** → `allowLocalNetwork` (`local-binding-widened`): also permits connecting | **lossy-unsafe** → `allowLocalNetwork` (`local-binding-widened`): also permits connecting |
+| `network.unixSockets` | absolute socket path | exact | approx → macOS paths; Linux all or none (`unix-socket-platform`) | exact → absolute files | lossy-safe → skipped (`unix-socket-skipped`) | lossy-safe → skipped (`unix-socket-skipped`) |
+| `network.unixSockets` | relative socket path | exact | approx (`unix-socket-platform`) | lossy-safe → skipped (`unix-socket-skipped`) | lossy-safe → skipped (`unix-socket-skipped`) | lossy-safe → skipped (`unix-socket-skipped`) |
+| `network.unixSockets` | socket directory | exact | approx (`unix-socket-platform`) | lossy-safe → skipped (`unix-socket-skipped`): Codex takes exact socket files only | lossy-safe → skipped (`unix-socket-skipped`) | lossy-safe → skipped (`unix-socket-skipped`) |
+| `network.allUnixSockets` | `true` | exact | approx (`unix-socket-platform`) | exact → `dangerously_allow_all_unix_sockets` | lossy-safe → skipped (`unix-socket-skipped`) | lossy-safe → skipped (`unix-socket-skipped`) |
+
+### Commands
+
+| Control | Shape | srt | Claude Code | Codex | Copilot CLI | Copilot JetBrains |
+|---|---|---|---|---|---|---|
 | `commands.deny` | command prefix | unsupported (`command-rules-unsupported`): no command layer; the wrapped agent's target carries the rules | exact → `Bash()` deny | exact → `forbidden`; without `codex_rules`: **lossy-unsafe** (`command-rules-missing`) | exact → `--deny-tool`; without `copilot_output`: **lossy-unsafe** (`command-rules-missing`) | **lossy-unsafe** (`command-rules-missing`): no command rules |
 | `commands.ask` | command prefix | unsupported (`command-rules-unsupported`): no command layer | exact → `Bash()` ask | approx (`command-ask-default`): Codex prompts by default | lossy-safe → `--deny-tool` (`command-ask-as-deny`); without `copilot_output`: **lossy-unsafe** (`command-rules-missing`) | **lossy-unsafe** (`command-rules-missing`): no command rules |
 | `commands.allow` | command prefix | exact → nothing to emit | lossy-safe → not emitted (`command-allow-skipped`) | lossy-safe → not emitted (`command-allow-skipped`): would run unsandboxed | lossy-safe → not emitted (`command-allow-skipped`) | lossy-safe → not emitted (`command-allow-skipped`) |
+
+### Credentials
+
+| Control | Shape | srt | Claude Code | Codex | Copilot CLI | Copilot JetBrains |
+|---|---|---|---|---|---|---|
 | `credentials.envVars` | `deny` | exact → `credentials.envVars` deny | exact → `sandbox.credentials.envVars` | exact → `shell_environment_policy.filters` `"exclude"` | exact → `--secret-env-vars`; without `copilot_output`: **lossy-unsafe** (`credential-visible`) | **lossy-unsafe** (`credential-visible`) |
 | `credentials.envVars` | `mask` | lossy-safe → `deny` (`credential-mask-as-deny`); `mask` active: approx (`credential-injection-unproven`, `credential-direct-dial`): experimental; `mask` requires `tls-terminate`, config refuses it otherwise | lossy-safe → `deny` (`credential-mask-as-deny`); `mask` active: approx (`credential-tls-scope-dropped`); `mask` active without `tls-terminate`: approx (`credential-terminates-all`) | lossy-safe → `deny` (`credential-mask-as-deny`) | lossy-safe → `deny` (`credential-mask-as-deny`); `mask` active: approx (`credential-injection-unproven`): experimental | **lossy-unsafe** (`credential-visible`) |
 | `credentials.envVars` | `mask` with an allowed wildcard covering the inject host | lossy-safe → `deny` (`credential-mask-as-deny`); `mask` active: approx (`credential-injection-unproven`, `credential-direct-dial`, `credential-overlapping-wildcard`) | lossy-safe → `deny` (`credential-mask-as-deny`); `mask` active: approx (`credential-tls-scope-dropped`) | lossy-safe → `deny` (`credential-mask-as-deny`) | lossy-safe → `deny` (`credential-mask-as-deny`); `mask` active: approx (`credential-injection-unproven`) | **lossy-unsafe** (`credential-visible`) |
+
 <!-- end generated -->
 
 srt is a sandbox, not an agent: when it wraps an agent, command rules belong to that agent's
@@ -341,49 +376,59 @@ A finding carries a target, a class, a code, the affected rule and a message. Cl
 Accept entries are `"code:rule"` (one rule) or `"code:*"` (every rule of that code), per
 target. `doctor` reports an entry that matches no finding in any profile (`stale-accept`).
 
-| Code | Meaning |
-|---|---|
-| `read-default-grants-only` | read.default allow: the target reads only its default grants |
-| `read-default-roots` | read.default deny emulated by denying `~` and reopening the launch directory |
-| `read-default-workdir` | read.default deny emulated by blocking reads outside working directories |
-| `path-glob-snapshot` | a bounded glob was expanded to the paths existing now |
-| `path-glob-dropped` | a glob the target cannot express was dropped |
-| `path-glob-per-launch` | a glob the target expands itself at each command launch |
-| `path-relative-dropped` | a cwd-relative path the target cannot anchor was dropped |
-| `read-carve-out-dropped` | a read grant inside a read deny was dropped (deny wins) |
-| `write-deny-glob-widened` | a write-deny glob also denies reading |
-| `path-allow-skipped` | a grant the target cannot express was skipped |
-| `path-deny-overrides-grant` | a grant equal to a deny was skipped; the deny wins |
-| `host-apex-split` | **.x was emitted as x plus *.x |
-| `host-deny-subdomains` | a denied host also denies its subdomains |
-| `host-port-widened` | an allowed host:port applies to every port |
-| `host-port-all-ports` | a denied host:port denies every port |
-| `cidr-allow-dropped` | an allowed CIDR range was dropped |
-| `cidr-deny-dropped` | a denied CIDR range was dropped |
-| `local-binding-widened` | local binding also permits connecting to loopback |
-| `local-binding-skipped` | local binding was not granted |
-| `local-binding-macos-only` | local binding applies on macOS only |
-| `unix-socket-skipped` | a Unix socket grant was not emitted |
-| `unix-socket-platform` | Unix socket grants differ per platform |
-| `command-rules-unsupported` | command rules are outside this target's scope |
-| `command-rules-missing` | command rules are not enforced for this target |
-| `command-ask-as-deny` | an ask rule was emitted as a deny |
-| `command-ask-default` | an ask rule relies on the target's default prompting |
-| `command-allow-skipped` | an allow rule was not emitted |
-| `credential-visible` | a declared variable stays visible to the agent |
-| `credential-mask-as-deny` | a masked variable was removed instead of masked |
-| `credential-terminates-all` | masking terminates TLS for every allowed host |
-| `credential-tls-scope-dropped` | older versions of the target drop the derived TLS-termination scope |
-| `credential-injection-unproven` | injection is unproven for this target (experimental) |
-| `credential-overlapping-wildcard` | an allowed wildcard covering an inject host stays terminated |
-| `credential-direct-dial` | terminated hosts are dialed directly, bypassing HTTPS_PROXY |
-| `extension-skipped` | a vendor extension key has no counterpart in this target |
-| `posture-unconfined-tools` | in-process tools, MCP servers or hooks are not OS-confined |
-| `posture-software-checks` | in-process tools are checked in software only |
-| `posture-fail-open` | fail-closed is not expressible in user scope |
-| `posture-silent-deactivation` | another config layer can silently deactivate the profile |
-| `posture-nested-git-hooks` | git control files outside a granted repository's own `.git` stay writable ([ADR 0013](adr/0013-granted-repositories-keep-git-control-files.md)) |
-| `posture-keychain-readable` | sandboxed commands can read macOS keychain items: srt and Claude always, Codex whenever network is enabled, which twsrt does for every policy; reported only when twsrt runs on macOS ([residual risks](../SECURITY_CONCEPT.md#76-credentials)) |
+<!-- generated: findings -->
+| Code | Class | Targets | Meaning |
+|---|---|---|---|
+| `read-default-grants-only` | `lossy-safe` | Copilot CLI, Copilot JetBrains | read.default allow: the target reads only its default grants |
+| `read-default-roots` | `approx` | srt | read.default deny emulated by denying `~` and reopening the launch directory |
+| `read-default-workdir` | `approx` | Claude Code | read.default deny emulated by blocking reads outside working directories |
+| `path-glob-snapshot` | `approx` | Codex, Copilot CLI, Copilot JetBrains | a bounded glob was expanded to the paths existing now |
+| `path-glob-dropped` | `lossy-safe`, `lossy-unsafe` | Copilot CLI, Copilot JetBrains | a glob the target cannot express was dropped |
+| `path-glob-per-launch` | `approx` | Copilot CLI | a glob the target expands itself at each command launch |
+| `path-relative-dropped` | `lossy-safe`, `lossy-unsafe` | Claude Code, Copilot JetBrains | a cwd-relative path the target cannot anchor was dropped |
+| `read-carve-out-dropped` | `lossy-safe` | Copilot CLI, Copilot JetBrains | a read grant inside a read deny was dropped (deny wins) |
+| `write-deny-glob-widened` | `lossy-safe` | Codex | a write-deny glob also denies reading |
+| `path-allow-skipped` | `lossy-safe` | Codex, Copilot JetBrains | a grant the target cannot express was skipped |
+| `path-deny-overrides-grant` | `lossy-safe` | Codex, Copilot CLI, Copilot JetBrains | a grant equal to a deny was skipped; the deny wins |
+| `host-apex-split` | `approx` | srt, Claude Code, Copilot CLI, Copilot JetBrains | `**.x` was emitted as `x` plus `*.x` |
+| `host-deny-subdomains` | `lossy-safe` | Copilot CLI, Copilot JetBrains | a denied host also denies its subdomains |
+| `host-port-widened` | `lossy-unsafe` | Codex, Copilot CLI, Copilot JetBrains | an allowed host:port applies to every port |
+| `host-port-all-ports` | `lossy-safe` | Codex, Copilot CLI, Copilot JetBrains | a denied host:port denies every port |
+| `cidr-allow-dropped` | `lossy-safe` | srt, Claude Code, Codex | an allowed CIDR range was dropped |
+| `cidr-deny-dropped` | `lossy-unsafe` | srt, Claude Code, Codex | a denied CIDR range was dropped |
+| `local-binding-widened` | `lossy-unsafe` | Copilot CLI, Copilot JetBrains | local binding also permits connecting to loopback |
+| `local-binding-skipped` | `lossy-safe` | Codex | local binding was not granted |
+| `local-binding-macos-only` | `approx` | Claude Code | local binding applies on macOS only |
+| `unix-socket-skipped` | `lossy-safe` | Codex, Copilot CLI, Copilot JetBrains | a Unix socket grant was not emitted |
+| `unix-socket-platform` | `approx` | Claude Code | Unix socket grants differ per platform |
+| `command-rules-unsupported` | `unsupported` | srt | command rules are outside this target's scope |
+| `command-rules-missing` | `lossy-unsafe` | Codex, Copilot CLI, Copilot JetBrains | command rules are not enforced for this target |
+| `command-ask-as-deny` | `lossy-safe` | Copilot CLI | an ask rule was emitted as a deny |
+| `command-ask-default` | `approx` | Codex | an ask rule relies on the target's default prompting |
+| `command-allow-skipped` | `lossy-safe` | Claude Code, Codex, Copilot CLI, Copilot JetBrains | an allow rule was not emitted |
+| `credential-visible` | `lossy-unsafe` | Copilot CLI, Copilot JetBrains | a declared variable stays visible to the agent |
+| `credential-mask-as-deny` | `lossy-safe` | srt, Claude Code, Codex, Copilot CLI | a masked variable was removed instead of masked |
+| `credential-terminates-all` | `approx` | Claude Code | masking terminates TLS for every allowed host |
+| `credential-tls-scope-dropped` | `approx` | Claude Code | older versions of the target drop the derived TLS-termination scope |
+| `credential-injection-unproven` | `approx` | srt, Copilot CLI | injection is unproven for this target (experimental) |
+| `credential-overlapping-wildcard` | `approx` | srt | an allowed wildcard covering an inject host stays terminated |
+| `credential-direct-dial` | `approx` | srt | terminated hosts are dialed directly, bypassing HTTPS_PROXY |
+| `extension-skipped` | `lossy-safe` | srt | a vendor extension key has no counterpart in this target |
+| `posture-unconfined-tools` | `unsupported` | Claude Code, Codex, Copilot JetBrains | in-process tools, MCP servers or hooks are not OS-confined |
+| `posture-software-checks` | `unsupported` | Copilot CLI, Copilot JetBrains | in-process tools are checked in software only |
+| `posture-fail-open` | `unsupported` | Copilot CLI, Copilot JetBrains | fail-closed is not expressible in user scope |
+| `posture-silent-deactivation` | `unsupported` | Codex | another config layer can silently deactivate the profile |
+| `posture-nested-git-hooks` | `unsupported` | srt, Claude Code, Codex, Copilot CLI, Copilot JetBrains | git control files outside a granted repository's own `.git` stay writable |
+| `posture-keychain-readable` | `unsupported` | srt, Claude Code, Codex | sandboxed commands can read macOS keychain items |
+<!-- end generated -->
+
+A code with two classes is `lossy-unsafe` for a dropped deny and `lossy-safe` for a dropped grant.
+The targets are those of the [translation table](#translation-table); srt, Claude Code and Codex
+report `credential-visible` too when their `[credential_features]` list leaves out `deny`.
+`posture-nested-git-hooks` is explained in
+[ADR 0013](adr/0013-granted-repositories-keep-git-control-files.md). `posture-keychain-readable` is
+reported only when twsrt runs on macOS
+([residual risks](../SECURITY_CONCEPT.md#76-credentials)).
 
 ## Credential features
 

@@ -1,7 +1,7 @@
-"""Render the control register and the capability matrix into doc/REFERENCE.md.
+"""Render the control register, the capability matrix and the findings into doc/REFERENCE.md.
 
 The tables between `<!-- generated: NAME -->` and `<!-- end generated -->`
-are rendered from twsrt.lib.controls; text outside the markers is
+are rendered from twsrt.lib.controls and twsrt.lib.fidelity; text outside the markers is
 hand-written. tests/scripts/test_reference.py fails when a section is stale.
 Run inside the project env (`make reference`), not as a uv --script: it
 imports twsrt to read the data it renders.
@@ -13,13 +13,14 @@ Without --write it only checks, and exits 1 naming each stale section.
 import argparse
 import re
 import sys
+from collections import Counter
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from twsrt.lib.controls import CASES, CONTROLS, SETUPS, Value
+from twsrt.lib.controls import CASES, CONTROLS, FLAGS_ONLY, SETUPS, Case, Value
+from twsrt.lib.fidelity import CODES
 
 REFERENCE = Path(__file__).parents[1] / "doc" / "REFERENCE.md"
-OBJECTIVES = "../SECURITY_CONCEPT.md#2-threat-model"
 COLUMNS = (
     ("srt", "srt"),
     ("claude", "Claude Code"),
@@ -27,7 +28,11 @@ COLUMNS = (
     ("copilot", "Copilot CLI"),
     ("copilot-jetbrains", "Copilot JetBrains"),
 )
+GROUPS = ("posture", "filesystem", "network", "commands", "credentials")
 BOLD = {"lossy-unsafe", "gap"}
+LONG_NOTE = 50
+# No control owns extensions (controls.UNCONTROLLED_CODES), so no case names this.
+EXTENSION_FINDING = {"extension-skipped": ("lossy-safe", "srt")}
 
 
 def render_controls() -> str:
@@ -36,38 +41,86 @@ def render_controls() -> str:
         "|---|---|---|---|---|",
     ]
     for c in CONTROLS:
-        objectives = ", ".join(f"[{o}]({OBJECTIVES})" for o in c.objectives) or "—"
+        objectives = ", ".join(c.objectives) or "—"
         lines.append(
             f"| `{c.id}` | {c.priority} | {objectives} | {c.kind} | {c.default} |"
         )
     return "\n".join(lines) + "\n"
 
 
-def _value(value: Value) -> str:
+def _value(value: Value, notes: list[str]) -> str:
     text = f"**{value.cls}**" if value.cls in BOLD else value.cls
     if value.native:
         text += f" → {value.native}"
     if value.codes:
         text += " (" + ", ".join(f"`{code}`" for code in value.codes) + ")"
-    if value.note:
+    if value.note in notes:
+        text += f" (note {notes.index(value.note) + 1})"
+    elif value.note:
         text += f": {value.note}"
     if value.setup != "default":
         text = f"{SETUPS[value.setup].label}: {text}"
     return text
 
 
-def render_translation_table() -> str:
+def _values(case: Case, target: str) -> list[Value]:
+    """The cell's values without the flags-only default, which the text states once."""
+    return [
+        value
+        for cell in case.cells
+        if cell.target == target
+        for value in cell.values
+        if value != FLAGS_ONLY
+    ]
+
+
+def _group_table(group: str) -> str:
+    cases = [case for case in CASES if case.control.split(".")[0] == group]
+    count = Counter(
+        value.note for case in cases for t, _ in COLUMNS for value in _values(case, t)
+    )
+    notes = [note for note, n in count.items() if n > 1 and len(note) >= LONG_NOTE]
     header = " | ".join(["Control", "Shape", *(title for _, title in COLUMNS)])
-    lines = [f"| {header} |", "|" + "---|" * (2 + len(COLUMNS))]
-    for case in CASES:
-        by_target = {cell.target: cell for cell in case.cells}
-        cells = ["; ".join(_value(v) for v in by_target[t].values) for t, _ in COLUMNS]
+    lines = [
+        f"### {group.capitalize()}",
+        "",
+        f"| {header} |",
+        "|" + "---|" * (2 + len(COLUMNS)),
+    ]
+    for case in cases:
+        cells = [
+            "; ".join(_value(v, notes) for v in _values(case, t)) for t, _ in COLUMNS
+        ]
         lines.append(f"| `{case.control}` | {case.shape} | " + " | ".join(cells) + " |")
+    if notes:
+        lines += ["", "Notes:", "", *(f"{i}. {n}" for i, n in enumerate(notes, 1))]
+    return "\n".join(lines) + "\n"
+
+
+def render_translation_table() -> str:
+    return "\n" + "\n".join(_group_table(group) for group in GROUPS) + "\n"
+
+
+def render_findings() -> str:
+    lines = ["| Code | Class | Targets | Meaning |", "|---|---|---|---|"]
+    for code, meaning in CODES.items():
+        reported = [
+            (value.cls, cell.target)
+            for case in CASES
+            for cell in case.cells
+            for value in cell.values
+            if code in value.codes
+        ] or [EXTENSION_FINDING[code]]
+        classes = ", ".join(f"`{cls}`" for cls in sorted({cls for cls, _ in reported}))
+        reporting = {target for _, target in reported}
+        targets = ", ".join(title for name, title in COLUMNS if name in reporting)
+        lines.append(f"| `{code}` | {classes} | {targets} | {meaning} |")
     return "\n".join(lines) + "\n"
 
 
 RENDER: dict[str, Callable[[], str]] = {
     "controls": render_controls,
+    "findings": render_findings,
     "translation-table": render_translation_table,
 }
 
