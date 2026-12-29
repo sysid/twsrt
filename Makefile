@@ -9,6 +9,10 @@ tests_src = $(app_root)/tests
 # only through the "After an srt upgrade" checklist in doc/REFERENCE.md.
 SRT_VERSION := 0.0.84
 
+# Ordered deliberately: the gate runs BEFORE build, so a failure costs seconds.
+.PHONY: all
+all: clean lint ty test build  ## test and build (GitHub Actions publishes, see `release`)
+
 ################################################################################
 # Testing \
 TESTING:  ## ############################################################
@@ -55,9 +59,6 @@ pre-commit-install:  ## install pre-commit hooks
 ################################################################################
 # Building, Deploying \
 BUILDING:  ## ############################################################
-
-.PHONY: all
-all: clean build  ## build (GitHub Actions publishes, see `release`)
 
 .PHONY: build
 build: clean format  ## format and build
