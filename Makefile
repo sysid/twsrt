@@ -7,7 +7,7 @@ pkg_src = $(app_root)/src/twsrt
 tests_src = $(app_root)/tests
 # The srt version doctor's key table and the docs are checked against. Bump it
 # only through the "After an srt upgrade" checklist in doc/REFERENCE.md.
-SRT_VERSION := 0.0.83
+SRT_VERSION := 0.0.84
 
 ################################################################################
 # Testing \

@@ -17,6 +17,13 @@ class TestAllowlisted:
             ("srt", {"allowPty": True, "ignoreViolations": {"*": ["/usr/bin"]}}),
             ("srt", {"network": {"allowMachLookup": ["com.x"], "httpProxyPort": 3128}}),
             ("srt", {"filesystem": {"allowRead": ["~/public"]}}),
+            # Per-path and per-method restrictions have no core concept.
+            ("srt", {"network": {"denyRead": ["x.example/private/**"]}}),
+            ("srt", {"network": {"denyWrite": ["x.example"]}}),
+            ("srt", {"network": {"askRead": ["x.example"]}}),
+            ("srt", {"network": {"askWrite": ["x.example"]}}),
+            ("srt", {"network": {"allowLocalPorts": [5432]}}),
+            ("srt", {"network": {"ruleCallbacks": {}}}),
             (
                 "srt",
                 {
@@ -62,6 +69,14 @@ class TestRejected:
             ("srt", {"enabled": False}, "posture"),
             # srt then drops every filesystem rule, policy-file denies included.
             ("srt", {"filesystem": {"disabled": True}}, "posture"),
+            # Opens every write except denyWrite, srt's built-in protections included.
+            ("srt", {"filesystem": {"default": "allow"}}, "posture"),
+            # Leaves only the network restricted.
+            ("srt", {"default": "allow"}, "posture"),
+            ("srt", {"network": {"default": "deny"}}, "posture"),
+            # Grant hosts outside allowedDomains, strictAllowlist or not.
+            ("srt", {"network": {"allowRead": ["x.example"]}}, "network"),
+            ("srt", {"network": {"allowWrite": ["x.example"]}}, "network"),
             ("copilot", {"sandbox": {"allowBypass": True}}, "posture"),
             ("codex", {"default_permissions": "x"}, "posture"),
         ],

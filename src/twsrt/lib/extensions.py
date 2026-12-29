@@ -14,11 +14,12 @@ from typing import Any
 # Keys srt's config schema accepts, grouped as srt nests them; srt strips
 # anything else without a word. "enabled" is twsrt's own key.
 # ponytail: hand-copied from SandboxRuntimeConfigSchema in sandbox-runtime
-# 0.0.83 (dist/sandbox/sandbox-config.js); a newer srt key is reported until
+# 0.0.84 (dist/sandbox/sandbox-config.js); a newer srt key is reported until
 # added here. Refresh: `make srt-schema-check` (REFERENCE: After an srt upgrade).
 # Upgrade path: read the schema from the installed srt.
 SRT_SCHEMA_KEYS: dict[str, set[str]] = {
     "": {
+        "default",
         "network",
         "filesystem",
         "credentials",
@@ -39,14 +40,23 @@ SRT_SCHEMA_KEYS: dict[str, set[str]] = {
         "enabled",
     },
     "network": {
+        "default",
         "allowedDomains",
         "deniedDomains",
         "deniedDomainReasons",
+        "allowRead",
+        "allowWrite",
+        "askRead",
+        "askWrite",
+        "denyRead",
+        "denyWrite",
+        "ruleCallbacks",
         "strictAllowlist",
         "deniedResolvedAddresses",
         "allowUnixSockets",
         "allowAllUnixSockets",
         "allowLocalBinding",
+        "allowLocalPorts",
         "allowMachLookup",
         "httpProxyPort",
         "socksProxyPort",
@@ -61,6 +71,7 @@ SRT_SCHEMA_KEYS: dict[str, set[str]] = {
         "parentProxy",
     },
     "filesystem": {
+        "default",
         "disabled",
         "denyRead",
         "allowRead",
@@ -79,9 +90,18 @@ OWNED: dict[str, dict[str, str]] = {
         "enabled": "posture",
         # true makes srt drop every filesystem rule, policy-file denies included.
         "filesystem.disabled": "posture",
+        # "allow" opens every write except denyWrite and drops srt's built-in
+        # write protections; at the top level it leaves only the network
+        # restricted, which is what network.default: "deny" has to confirm.
+        "default": "posture",
+        "filesystem.default": "posture",
+        "network.default": "posture",
         "credentials": "credentials",
         "network.allowedDomains": "network",
         "network.deniedDomains": "network",
+        # Grant hosts outside allowedDomains, even under strictAllowlist.
+        "network.allowRead": "network",
+        "network.allowWrite": "network",
         "network.allowLocalBinding": "network",
         "network.allowUnixSockets": "network",
         "network.allowAllUnixSockets": "network",

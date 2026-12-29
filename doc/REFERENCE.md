@@ -427,7 +427,7 @@ allowlist.
 
 | Vendor | Allowlisted keys |
 |---|---|
-| `srt` | every key of srt 0.0.83's schema that twsrt does not own (`enabled` and `filesystem.disabled` are posture), e.g. `allowPty`, `ignoreViolations`, `enableWeakerNetworkIsolation`, `network.allowMachLookup`, `network.httpProxyPort`, `filesystem.allowRead` (additive to `read.allow`); and `network.tlsTerminate.caCertPath`, `caKeyPath`, `extraCaCertPaths`, emitted only while twsrt renders termination (otherwise `extension-skipped`, because a `tlsTerminate` object alone terminates every host); `make srt-schema-check` keeps the table current |
+| `srt` | every key of srt 0.0.84's schema that twsrt does not own (`enabled`, `default`, `filesystem.default`, `network.default` and `filesystem.disabled` are posture; `network.allowRead` and `network.allowWrite` grant hosts and belong to network), e.g. `allowPty`, `ignoreViolations`, `enableWeakerNetworkIsolation`, `network.allowMachLookup`, `network.httpProxyPort`, `filesystem.allowRead` (additive to `read.allow`); and `network.tlsTerminate.caCertPath`, `caKeyPath`, `extraCaCertPaths`, emitted only while twsrt renders termination (otherwise `extension-skipped`, because a `tlsTerminate` object alone terminates every host); `make srt-schema-check` keeps the table current |
 | `claude` | `sandbox.network.allowMachLookup`, `sandbox.network.httpProxyPort`, `sandbox.network.socksProxyPort`, `sandbox.enableWeakerNetworkIsolation`, `sandbox.enableWeakerNestedSandbox`, `sandbox.ignoreViolations` |
 | `codex` | none yet |
 | `copilot` | none yet; JetBrains would classify each key as `lossy-safe` or `lossy-unsafe` |
@@ -1560,8 +1560,12 @@ that version. To move to a new version `<new>`, from a plain terminal:
 1. `make install-srt SRT_VERSION=<new>`.
 2. `make srt-schema-check SRT_VERSION=<new>`: first confirms the installed srt
    is `<new>` (exit `2` otherwise), then compares top-level, `network.*` and
-   `filesystem.*` key names with `extensions.SRT_SCHEMA_KEYS` and fails on drift. Add or
-   remove the reported keys and bump the version in the comment above the table.
+   `filesystem.*` key names with `extensions.SRT_SCHEMA_KEYS` and fails on drift. Before adding
+   a key, read what it does in the diff of step 3: every key in the table is accepted in
+   `extensions.srt` unless `extensions.OWNED["srt"]` lists it. A key that can loosen what twsrt
+   renders (0.0.84's `filesystem.default`, `network.allowWrite`) goes into both, with a case in
+   `tests/lib/test_extensions.py`. Then add or remove the reported keys and bump the version in
+   the comment above the table.
 3. Diff `src/sandbox/sandbox-config.ts` between the old and new release tag of
    [anthropics/sandbox-runtime](https://github.com/anthropics/sandbox-runtime),
    because step 2 sees key names only. Look for keys that became required
