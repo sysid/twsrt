@@ -11,8 +11,13 @@ on:
 permissions:
   contents: read
 
-# No concurrency group: `make release` needs the finished build of the release
-# PR's merge commit, and a later push to main must not cancel it.
+# A new push to a pull request cancels the older run of that pull request.
+# Every other run gets a group of its own (run_id) and always finishes: `make
+# release` needs the build of the release PR's merge commit, and a later push to
+# main must not cancel it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   build:
