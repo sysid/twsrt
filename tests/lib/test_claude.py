@@ -1610,6 +1610,29 @@ class TestTranslationTable:
         assert "posture-keychain-readable" not in codes
 
 
+class TestFilesystemSandboxCannotStayDisabled:
+    """sandbox.filesystem.disabled drops every filesystem rule Claude enforces,
+    so a hand-set one must not survive a merge or pass diff unnoticed."""
+
+    @pytest.fixture
+    def disabled(self, gen: ClaudeGenerator, tmp_path: Path) -> Path:
+        settings = json.loads(gen.generate(policy(), AppConfig()))
+        settings["sandbox"].setdefault("filesystem", {})["disabled"] = True
+        target = tmp_path / "settings.json"
+        target.write_text(json.dumps(settings))
+        return target
+
+    def test_merge_removes_it(self, gen: ClaudeGenerator, disabled: Path) -> None:
+        generated = json.loads(gen.generate(policy(), AppConfig()))
+        merged = selective_merge(disabled, generated)
+        assert "disabled" not in merged["sandbox"]["filesystem"]
+
+    def test_diff_reports_it(self, gen: ClaudeGenerator, disabled: Path) -> None:
+        result = gen.diff(policy(), disabled, AppConfig())
+        assert not result.matched
+        assert result.extra == ["filesystem.config:disabled"]
+
+
 class TestOwnedReadKeys:
     """FR-125: blockReadsOutsideWorkingDirectories and allowRead are owned."""
 

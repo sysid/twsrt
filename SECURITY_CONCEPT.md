@@ -147,7 +147,7 @@ gave only a false sense of security; `twsrt diff` reports it until then.
 | Claude: a `read.deny` path that does not exist at generation time | Treated as a directory (`Read(p/**)`/`Edit(p/**)` added) | Blocks more rather than less |
 | Unknown key, conflicting fragments, missing `filesystem.read.default` | Abort before writing | No output beats a guessed one |
 | A path that is empty, contains `$` or a `..` component, starts with `//`, or uses `~` without `/` | Compilation fails | The intended path cannot be known |
-| Turning a sandbox off | No key does: each target's posture is fixed, and an extension key that would switch it off (srt `enabled`, `filesystem.disabled`; Claude `sandbox.enabled`) fails compilation ([ADR 0010](doc/adr/0010-no-modes-profiles-select-policy.md)). Weakening keys remain allowed (§7.1) | No generated config runs without a sandbox |
+| Turning a sandbox off | No key does: each target's posture is fixed, and an extension key that would switch it off (srt `enabled`, `filesystem.disabled`; Claude `sandbox.enabled`, `sandbox.filesystem.disabled`) fails compilation ([ADR 0010](doc/adr/0010-no-modes-profiles-select-policy.md)). Weakening keys remain allowed (§7.1) | No generated config runs without a sandbox |
 
 ### 3.4 Least privilege: a read deny implies a write deny
 

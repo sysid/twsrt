@@ -512,6 +512,7 @@ not, reported by `diff`.
 | `sandbox.filesystem.allowWrite` | `filesystem.write.allow` | Managed-empty; emitted as `Edit` allow rules instead (a raw entry anchors relative paths at the settings-file root, ADR 0002) |
 | `sandbox.filesystem.denyWrite` | `filesystem.write.deny` | Managed-empty; emitted as `Edit` deny rules instead |
 | `sandbox.filesystem.denyRead` | `filesystem.read.deny` | Managed-empty; emitted as `Read`/`Edit` deny rules instead |
+| `sandbox.filesystem.disabled` | — | Owned, never written: `true` drops every filesystem rule, so `diff` reports it and `generate -w` removes it |
 | `sandbox.filesystem.allowRead` | `filesystem.read.allow` (absolute and `~` only; relative is `lossy-safe`) | Owned |
 | `permissions.blockReadsOutsideWorkingDirectories` | `filesystem.read.default: deny` | Owned (`approx`) |
 | `sandbox.credentials.envVars` | `credentials.envVars` | Owned; other `sandbox.credentials` keys kept |

@@ -53,6 +53,8 @@ _OWNED_PATHS: tuple[str, ...] = (
     "sandbox.network.tlsTerminate",
     *(f"sandbox.filesystem.{key}" for key in _MANAGED_PATH_LISTS),
     "sandbox.filesystem.allowRead",
+    # Never written: true drops every filesystem rule, so a merge removes it.
+    "sandbox.filesystem.disabled",
     "sandbox.credentials.envVars",
     "permissions.blockReadsOutsideWorkingDirectories",
     *sorted(ALLOWLISTS["claude"]),
